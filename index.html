@@ -305,7 +305,7 @@
 
     let allChannels = [];
     let filteredChannels = [];
-    let currentChannelIndex = -1;
+    let currentChannelId = null; // [MOD 8] ID del canal activo para ubicarlo en cualquier lista filtrada
     let activeCountry = 'Todos';
     let activeCategory = 'Todos';
     let hlsInstance = null;
@@ -335,14 +335,12 @@
       const cleaned = parts.map(p => String(p).trim()).filter(Boolean);
       if (cleaned.length === 0) return { country: '', categories: [] };
 
-      // Si hay coma, el primer segmento es el país y el resto son categorías individuales
       if (String(rawCategory).includes(',')) {
         const country = cleaned[0];
         const categories = [...new Set(cleaned.slice(1))];
         return { country, categories };
       }
 
-      // Si no hay coma, se trata como categoría individual sin país explícito
       return { country: '', categories: [...new Set(cleaned)] };
     }
 
@@ -511,10 +509,11 @@
       renderFilterDropdowns();
       filterAndRenderChannels();
 
-      if (currentChannelIndex === -1 && allChannels.length > 0) {
+      if (!currentChannelId && allChannels.length > 0) {
         playChannel(allChannels[0].id);
-      } else if (currentChannelIndex >= 0 && allChannels[currentChannelIndex]) {
-        renderCurrentChannelMeta(allChannels[currentChannelIndex]);
+      } else if (currentChannelId) {
+        const activeCh = allChannels.find(c => c.id === currentChannelId);
+        if (activeCh) renderCurrentChannelMeta(activeCh);
       }
     });
 
@@ -548,17 +547,30 @@
       }
     }
 
+    // [MOD 8] Aplica filtro y, si el canal actual no está en el filtro, reproduce el primero del filtro activo
+    function applyFilters({ autoPlayFirstIfOutside = false } = {}) {
+      filterAndRenderChannels();
+      if (autoPlayFirstIfOutside && filteredChannels.length > 0) {
+        const stillInFilter = filteredChannels.some(ch => ch.id === currentChannelId);
+        if (!stillInFilter) {
+          playChannel(filteredChannels[0].id);
+        }
+      }
+    }
+
     window.setCountry = (country) => {
       activeCountry = country || 'Todos';
-      filterAndRenderChannels();
+      applyFilters({ autoPlayFirstIfOutside: true });
     };
 
     window.setCategory = (cat) => {
       activeCategory = cat || 'Todos';
-      filterAndRenderChannels();
+      applyFilters({ autoPlayFirstIfOutside: true });
     };
 
-    document.getElementById('search-input').addEventListener('input', filterAndRenderChannels);
+    document.getElementById('search-input').addEventListener('input', () => {
+      filterAndRenderChannels();
+    });
 
     // [MOD 7] Renderiza debajo del player: nombre del canal, país y categorías
     function renderCurrentChannelMeta(ch) {
@@ -605,7 +617,6 @@
         return;
       }
 
-      const currentId = allChannels[currentChannelIndex]?.id;
       listEl.innerHTML = filteredChannels.map((ch, idx) => {
         const cats = ch.categoriesList || [];
         const countryTag = ch.countryName
@@ -616,7 +627,7 @@
         ).join('');
 
         return `
-          <div tabindex="0" onclick="playChannel('${ch.id}')" onkeydown="if(event.key==='Enter'){playChannel('${ch.id}')}" class="tv-focusable flex items-center gap-3 p-3 cursor-pointer hover:bg-zinc-800/60 transition ${ch.id === currentId ? 'channel-active' : ''}">
+          <div tabindex="0" onclick="playChannel('${ch.id}')" onkeydown="if(event.key==='Enter'){playChannel('${ch.id}')}" class="tv-focusable flex items-center gap-3 p-3 cursor-pointer hover:bg-zinc-800/60 transition ${ch.id === currentChannelId ? 'channel-active' : ''}">
             <span class="text-xs font-mono text-zinc-500 w-5 text-right">${idx + 1}</span>
             <img src="${ch.logo || 'https://via.placeholder.com/40/18181b/6366f1?text=TV'}" loading="lazy" class="w-10 h-10 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0">
             <div class="min-w-0 flex-1">
@@ -626,7 +637,7 @@
                 ${badgesHtml}
               </div>
             </div>
-            ${ch.id === currentId ? '<i class="fa-solid fa-volume-high text-indigo-400 text-xs animate-pulse"></i>' : ''}
+            ${ch.id === currentChannelId ? '<i class="fa-solid fa-volume-high text-indigo-400 text-xs animate-pulse"></i>' : ''}
           </div>
         `;
       }).join('');
@@ -687,10 +698,9 @@
     }
 
     window.playChannel = (channelId) => {
-      const idx = allChannels.findIndex(c => c.id === channelId);
-      if (idx === -1) return;
-      currentChannelIndex = idx;
-      const ch = allChannels[idx];
+      const ch = allChannels.find(c => c.id === channelId);
+      if (!ch) return;
+      currentChannelId = ch.id;
 
       hideOfflineState();
       clearTimeout(signalTimeout);
@@ -881,8 +891,9 @@
       if (currentVideoEl) {
         if (currentVideoEl.paused) currentVideoEl.play().catch(() => {});
         else currentVideoEl.pause();
-      } else if (currentChannelIndex >= 0) {
-        const ch = allChannels[currentChannelIndex];
+      } else if (currentChannelId) {
+        const ch = allChannels.find(c => c.id === currentChannelId);
+        if (!ch) return;
         const cleanUrl = (ch.url || '').trim();
         const type = detectStreamType(cleanUrl, ch.type);
         renderIframeStream(cleanUrl, type, true);
@@ -897,8 +908,9 @@
           currentVideoEl.play().catch(() => {});
         }
         updateMuteIcon(currentVideoEl.muted);
-      } else if (currentChannelIndex >= 0) {
-        const ch = allChannels[currentChannelIndex];
+      } else if (currentChannelId) {
+        const ch = allChannels.find(c => c.id === currentChannelId);
+        if (!ch) return;
         const cleanUrl = (ch.url || '').trim();
         const type = detectStreamType(cleanUrl, ch.type);
         updateMuteIcon(false);
@@ -996,18 +1008,29 @@
     playerShell.addEventListener('touchstart', showControlsTemporarily, { passive: true });
     showControlsTemporarily();
 
+    // [MOD 8] Cambia de canal dentro de la lista filtrada activa (país / categoría / búsqueda)
+    function getNavigationPool() {
+      return filteredChannels.length > 0 ? filteredChannels : allChannels;
+    }
+
     window.nextChannel = () => {
-      if (!allChannels.length) return;
-      const nextIdx = (currentChannelIndex + 1) % allChannels.length;
-      playChannel(allChannels[nextIdx].id);
+      const pool = getNavigationPool();
+      if (!pool.length) return;
+      const idx = pool.findIndex(c => c.id === currentChannelId);
+      const nextIdx = idx === -1 ? 0 : (idx + 1) % pool.length;
+      playChannel(pool[nextIdx].id);
     };
+
     window.prevChannel = () => {
-      if (!allChannels.length) return;
-      const prevIdx = (currentChannelIndex - 1 + allChannels.length) % allChannels.length;
-      playChannel(allChannels[prevIdx].id);
+      const pool = getNavigationPool();
+      if (!pool.length) return;
+      const idx = pool.findIndex(c => c.id === currentChannelId);
+      const prevIdx = idx === -1 ? pool.length - 1 : (idx - 1 + pool.length) % pool.length;
+      playChannel(pool[prevIdx].id);
     };
+
     window.reloadChannel = () => {
-      if (currentChannelIndex >= 0) playChannel(allChannels[currentChannelIndex].id);
+      if (currentChannelId) playChannel(currentChannelId);
     };
 
     window.openSuggestModal = () => {
@@ -1045,4 +1068,3 @@
   </script>
 </body>
 </html>
-```[cite: 1]
