@@ -90,7 +90,8 @@
 
     .tv-focusable:focus,
     button:focus-visible,
-    input:focus-visible {
+    input:focus-visible,
+    select:focus-visible {
       outline: 3px solid #818cf8 !important;
       outline-offset: 2px;
     }
@@ -226,11 +227,12 @@
         </div>
       </div>
 
-      <!-- [MOD 4] Barra inferior limpia sin textos de estado ni descripciones técnicas -->
+      <!-- [MOD 4 & MOD 7] Debajo del player: nombre del canal, país y categorías -->
       <div class="bg-zinc-900/85 border border-zinc-800 rounded-xl p-3 sm:p-4 flex items-center gap-3">
         <img id="current-logo" src="" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0 hidden">
-        <div class="min-w-0">
+        <div class="min-w-0 flex-1 space-y-1.5">
           <h2 id="current-title" class="font-bold text-base sm:text-lg text-white truncate"></h2>
+          <div id="current-meta" class="flex items-center gap-1.5 flex-wrap empty:hidden"></div>
         </div>
       </div>
 
@@ -245,8 +247,22 @@
           <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 text-sm"></i>
           <input type="text" id="search-input" placeholder="Buscar canal..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-9 pr-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition">
         </div>
-        <!-- [MOD 6] Contenedor de filtros individuales de categoría -->
-        <div id="category-filters" class="flex gap-1.5 overflow-x-auto pb-1 text-xs"></div>
+
+        <!-- [MOD 6 & MOD 7] Menús desplegables de País y Categoría -->
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div>
+            <label for="country-select" class="sr-only">País</label>
+            <select id="country-select" onchange="setCountry(this.value)" class="tv-focusable w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:border-indigo-500 focus:outline-none">
+              <option value="Todos">País: Todos</option>
+            </select>
+          </div>
+          <div>
+            <label for="category-select" class="sr-only">Categoría</label>
+            <select id="category-select" onchange="setCategory(this.value)" class="tv-focusable w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:border-indigo-500 focus:outline-none">
+              <option value="Todos">Categoría: Todas</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       <div id="channel-list" class="flex-1 overflow-y-auto divide-y divide-zinc-800/60"></div>
@@ -269,8 +285,8 @@
           <input type="text" id="sug-name" required placeholder="Ej: Noticias 24" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none">
         </div>
         <div>
-          <label class="block text-zinc-400 mb-1">Categoría</label>
-          <input type="text" id="sug-category" placeholder="Ej: Deportes, Cine, Música..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none">
+          <label class="block text-zinc-400 mb-1">País y Categoría</label>
+          <input type="text" id="sug-category" placeholder="Ej: Argentina, Noticias" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none">
         </div>
         <div>
           <label class="block text-zinc-400 mb-1">Enlace de la señal (Opcional)</label>
@@ -290,6 +306,7 @@
     let allChannels = [];
     let filteredChannels = [];
     let currentChannelIndex = -1;
+    let activeCountry = 'Todos';
     let activeCategory = 'Todos';
     let hlsInstance = null;
     let currentVideoEl = null;
@@ -307,13 +324,26 @@
 
     const isAndroidMobile = /Android/i.test(navigator.userAgent) && !/TV|BRAVIA|AFT|Shield/i.test(navigator.userAgent);
 
-    // [MOD 6] Extrae un array limpio de categorías individuales desde string o array
-    function parseChannelCategories(rawCategory) {
-      if (!rawCategory) return [];
-      const list = Array.isArray(rawCategory)
-        ? rawCategory
-        : String(rawCategory).split(/[,/|]+/);
-      return [...new Set(list.map(item => String(item).trim()).filter(Boolean))];
+    // [MOD 7] Parsea "País, Categoría 1, Categoría 2" donde el primer elemento tras coma es País y los siguientes son Categorías
+    function parseCountryAndCategories(rawCategory) {
+      if (!rawCategory) return { country: '', categories: [] };
+
+      const parts = Array.isArray(rawCategory)
+        ? rawCategory.flatMap(item => String(item).split(','))
+        : String(rawCategory).split(',');
+
+      const cleaned = parts.map(p => String(p).trim()).filter(Boolean);
+      if (cleaned.length === 0) return { country: '', categories: [] };
+
+      // Si hay coma, el primer segmento es el país y el resto son categorías individuales
+      if (String(rawCategory).includes(',')) {
+        const country = cleaned[0];
+        const categories = [...new Set(cleaned.slice(1))];
+        return { country, categories };
+      }
+
+      // Si no hay coma, se trata como categoría individual sin país explícito
+      return { country: '', categories: [...new Set(cleaned)] };
     }
 
     // [MOD 5] Muestra únicamente el mensaje amigable solicitado sin detalles técnicos
@@ -391,7 +421,6 @@
         e.preventDefault();
       }
 
-      // Botones físicos de volumen en Android móvil / Android TV / PC
       const isVolUp = ['AudioVolumeUp', 'VolumeUp'].includes(e.key) || e.keyCode === 24;
       const isVolDown = ['AudioVolumeDown', 'VolumeDown'].includes(e.key) || e.keyCode === 25;
       const isVolMute = ['AudioVolumeMute', 'VolumeMute'].includes(e.key) || e.keyCode === 164;
@@ -417,7 +446,7 @@
         return;
       }
 
-      if (document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+      if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
         const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
 
         // [MOD 3] Navegación por flechas Arriba/Abajo/Izquierda/Derecha para cambiar de canal
@@ -471,52 +500,103 @@
       allChannels = [];
       snapshot.forEach((doc) => {
         const rawData = doc.data();
+        const parsed = parseCountryAndCategories(rawData.category);
         allChannels.push({
           id: doc.id,
           ...rawData,
-          categoriesList: parseChannelCategories(rawData.category)
+          countryName: parsed.country,
+          categoriesList: parsed.categories
         });
       });
-      renderCategories();
+      renderFilterDropdowns();
       filterAndRenderChannels();
 
       if (currentChannelIndex === -1 && allChannels.length > 0) {
         playChannel(allChannels[0].id);
+      } else if (currentChannelIndex >= 0 && allChannels[currentChannelIndex]) {
+        renderCurrentChannelMeta(allChannels[currentChannelIndex]);
       }
     });
 
-    // [MOD 6] Cada categoría se muestra de forma individual y separada en el selector superior
-    function renderCategories() {
-      const individualCategories = new Set();
+    // [MOD 6 & MOD 7] Pobla los menús desplegables de País y Categorías individuales
+    function renderFilterDropdowns() {
+      const countriesSet = new Set();
+      const categoriesSet = new Set();
+
       allChannels.forEach(ch => {
-        parseChannelCategories(ch.category).forEach(cat => individualCategories.add(cat));
+        const parsed = ch.categoriesList ? { country: ch.countryName, categories: ch.categoriesList } : parseCountryAndCategories(ch.category);
+        if (parsed.country) countriesSet.add(parsed.country);
+        parsed.categories.forEach(cat => categoriesSet.add(cat));
       });
 
-      const categories = ['Todos', ...Array.from(individualCategories)];
-      const container = document.getElementById('category-filters');
-      container.innerHTML = categories.map(cat => `
-        <button onclick="setCategory('${cat.replace(/'/g, "\\'")}')" class="tv-focusable px-3 py-1 rounded-full whitespace-nowrap transition ${activeCategory === cat ? 'bg-indigo-600 text-white font-medium' : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'}">
-          ${cat}
-        </button>
-      `).join('');
+      const countrySelect = document.getElementById('country-select');
+      if (countrySelect) {
+        const countries = Array.from(countriesSet);
+        if (activeCountry !== 'Todos' && !countries.includes(activeCountry)) activeCountry = 'Todos';
+        countrySelect.innerHTML =
+          `<option value="Todos">País: Todos</option>` +
+          countries.map(c => `<option value="${c.replace(/"/g, '&quot;')}" ${activeCountry === c ? 'selected' : ''}>${c}</option>`).join('');
+      }
+
+      const categorySelect = document.getElementById('category-select');
+      if (categorySelect) {
+        const categories = Array.from(categoriesSet);
+        if (activeCategory !== 'Todos' && !categories.includes(activeCategory)) activeCategory = 'Todos';
+        categorySelect.innerHTML =
+          `<option value="Todos">Categoría: Todas</option>` +
+          categories.map(cat => `<option value="${cat.replace(/"/g, '&quot;')}" ${activeCategory === cat ? 'selected' : ''}>${cat}</option>`).join('');
+      }
     }
 
+    window.setCountry = (country) => {
+      activeCountry = country || 'Todos';
+      filterAndRenderChannels();
+    };
+
     window.setCategory = (cat) => {
-      activeCategory = cat;
-      renderCategories();
+      activeCategory = cat || 'Todos';
       filterAndRenderChannels();
     };
 
     document.getElementById('search-input').addEventListener('input', filterAndRenderChannels);
 
-    // [MOD 6] En la lista de canales, si tiene múltiples categorías, se muestran juntas al lado del nombre
+    // [MOD 7] Renderiza debajo del player: nombre del canal, país y categorías
+    function renderCurrentChannelMeta(ch) {
+      if (!ch) return;
+      document.getElementById('current-title').textContent = ch.name || '';
+
+      const metaEl = document.getElementById('current-meta');
+      if (!metaEl) return;
+
+      const country = ch.countryName || '';
+      const cats = ch.categoriesList || [];
+      const pills = [];
+
+      if (country) {
+        pills.push(
+          `<span class="text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-0.5 rounded-md font-medium">${country}</span>`
+        );
+      }
+
+      cats.forEach(cat => {
+        pills.push(
+          `<span class="text-xs bg-zinc-800 text-zinc-200 border border-zinc-700 px-2.5 py-0.5 rounded-md">${cat}</span>`
+        );
+      });
+
+      metaEl.innerHTML = pills.join('');
+    }
+
+    // [MOD 6 & MOD 7] Filtra por texto, país y categoría; muestra categorías juntas al lado del nombre en la lista
     function filterAndRenderChannels() {
       const term = document.getElementById('search-input').value.toLowerCase();
       filteredChannels = allChannels.filter(ch => {
-        const cats = ch.categoriesList || parseChannelCategories(ch.category);
+        const country = ch.countryName || '';
+        const cats = ch.categoriesList || [];
+        const matchesCountry = activeCountry === 'Todos' || country === activeCountry;
         const matchesCat = activeCategory === 'Todos' || cats.includes(activeCategory);
         const matchesSearch = (ch.name || '').toLowerCase().includes(term);
-        return matchesCat && matchesSearch;
+        return matchesCountry && matchesCat && matchesSearch;
       });
 
       const listEl = document.getElementById('channel-list');
@@ -527,9 +607,12 @@
 
       const currentId = allChannels[currentChannelIndex]?.id;
       listEl.innerHTML = filteredChannels.map((ch, idx) => {
-        const cats = ch.categoriesList || parseChannelCategories(ch.category);
+        const cats = ch.categoriesList || [];
+        const countryTag = ch.countryName
+          ? `<span class="text-[10px] bg-indigo-950/80 text-indigo-300 border border-indigo-700/60 px-1.5 py-0.5 rounded-md whitespace-nowrap">${ch.countryName}</span>`
+          : '';
         const badgesHtml = cats.map(c =>
-          `<span class="text-[10px] bg-zinc-800 text-indigo-300 border border-zinc-700/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">${c}</span>`
+          `<span class="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">${c}</span>`
         ).join('');
 
         return `
@@ -539,6 +622,7 @@
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <h4 class="text-sm font-medium text-zinc-100 truncate">${ch.name}</h4>
+                ${countryTag}
                 ${badgesHtml}
               </div>
             </div>
@@ -611,8 +695,8 @@
       hideOfflineState();
       clearTimeout(signalTimeout);
 
-      // [MOD 4] Actualiza título inferior y nombre superpuesto sobre el video sin textos técnicos
-      document.getElementById('current-title').textContent = ch.name || '';
+      // [MOD 4 & MOD 7] Actualiza nombre superpuesto y metadatos debajo del player
+      renderCurrentChannelMeta(ch);
       const overlayName = document.getElementById('overlay-channel-name');
       if (overlayName) overlayName.textContent = ch.name || '';
 
@@ -961,3 +1045,4 @@
   </script>
 </body>
 </html>
+```[cite: 1]
