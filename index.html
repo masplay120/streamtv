@@ -305,7 +305,7 @@
 
     let allChannels = [];
     let filteredChannels = [];
-    let currentChannelId = null; // [MOD 8] ID del canal activo para ubicarlo en cualquier lista filtrada
+    let currentChannelId = null;
     let activeCountry = 'Todos';
     let activeCategory = 'Todos';
     let hlsInstance = null;
@@ -314,7 +314,7 @@
     let controlsTimer = null;
     let signalTimeout = null;
     let volumeHudTimer = null;
-    let physicalVolumeLevel = 1; // [MOD 2] Nivel lógico para HUD de volumen físico
+    let physicalVolumeLevel = 1;
 
     const isApkOrStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
@@ -324,27 +324,21 @@
 
     const isAndroidMobile = /Android/i.test(navigator.userAgent) && !/TV|BRAVIA|AFT|Shield/i.test(navigator.userAgent);
 
-    // [MOD 7] Parsea "País, Categoría 1, Categoría 2" donde el primer elemento tras coma es País y los siguientes son Categorías
     function parseCountryAndCategories(rawCategory) {
       if (!rawCategory) return { country: '', categories: [] };
-
       const parts = Array.isArray(rawCategory)
         ? rawCategory.flatMap(item => String(item).split(','))
         : String(rawCategory).split(',');
-
       const cleaned = parts.map(p => String(p).trim()).filter(Boolean);
       if (cleaned.length === 0) return { country: '', categories: [] };
-
       if (String(rawCategory).includes(',')) {
         const country = cleaned[0];
         const categories = [...new Set(cleaned.slice(1))];
         return { country, categories };
       }
-
       return { country: '', categories: [...new Set(cleaned)] };
     }
 
-    // [MOD 5] Muestra únicamente el mensaje amigable solicitado sin detalles técnicos
     function showOfflineState() {
       const overlay = document.getElementById('offline-overlay');
       if (overlay) {
@@ -361,7 +355,6 @@
       }
     }
 
-    // [MOD 2] Muestra el indicador central solo ante pulsación física de volumen o cambio real en el video
     function triggerVolumeHud(level01, isMuted = false) {
       const hud = document.getElementById('volume-hud');
       const icon = document.getElementById('volume-hud-icon');
@@ -413,7 +406,6 @@
     configurePlatformUI();
     window.addEventListener('resize', configurePlatformUI);
 
-    // [MOD 2 & MOD 3] Flechas cambian de canal; botones físicos de volumen muestran el HUD central
     document.addEventListener('keydown', (e) => {
       if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['I','J','C'].includes(e.key.toUpperCase())) || (e.ctrlKey && e.key.toUpperCase() === 'U')) {
         e.preventDefault();
@@ -438,4 +430,668 @@
           triggerVolumeHud(currentVideoEl.volume, currentVideoEl.muted);
         } else {
           if (isVolUp) physicalVolumeLevel = Math.min(1, Number((physicalVolumeLevel + 0.1).toFixed(2)));
-          else if (isVolDown) physicalVolumeLevel = Math.max
+          else if (isVolDown) physicalVolumeLevel = Math.max(0, Number((physicalVolumeLevel - 0.1).toFixed(2)));
+          triggerVolumeHud(physicalVolumeLevel, physicalVolumeLevel === 0);
+        }
+        return;
+      }
+
+      if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+        const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+        if (['ArrowUp', 'ArrowRight', 'ChannelUp', 'MediaTrackNext'].includes(e.key)) {
+          e.preventDefault();
+          nextChannel();
+        } else if (['ArrowDown', 'ArrowLeft', 'ChannelDown', 'MediaTrackPrevious'].includes(e.key)) {
+          e.preventDefault();
+          prevChannel();
+        } else if (e.key === 'MediaPlayPause' || e.key === ' ') {
+          e.preventDefault();
+          togglePlayPause();
+        } else if (e.key.toLowerCase() === 'f') {
+          e.preventDefault();
+          toggleFullscreen();
+        } else if (e.key.toLowerCase() === 'm') {
+          e.preventDefault();
+          toggleMute();
+        } else if (e.key === 'Escape' && isFs) {
+          toggleFullscreen();
+        } else {
+          showControlsTemporarily();
+        }
+      }
+    });
+
+    async function loadAds() {
+      try {
+        const adSnap = await getDoc(doc(db, "settings", "ads"));
+        if (adSnap.exists()) {
+          const data = adSnap.data();
+          if (data.topCode) injectAd('ad-top', data.topCode);
+          if (data.bottomCode) injectAd('ad-bottom', data.bottomCode);
+        }
+      } catch (err) {}
+    }
+
+    function injectAd(containerId, htmlCode) {
+      const container = document.getElementById(containerId);
+      container.innerHTML = htmlCode;
+      container.querySelectorAll("script").forEach(oldScript => {
+        const newScript = document.createElement("script");
+        Array.from(oldScript.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value));
+        newScript.appendChild(document.createTextNode(oldScript.innerHTML));
+        oldScript.parentNode.replaceChild(newScript, oldScript);
+      });
+    }
+
+    const qChannels = query(collection(db, "channels"), orderBy("order", "asc"));
+    onSnapshot(qChannels, (snapshot) => {
+      allChannels = [];
+      snapshot.forEach((doc) => {
+        const rawData = doc.data();
+        const parsed = parseCountryAndCategories(rawData.category);
+        allChannels.push({
+          id: doc.id,
+          ...rawData,
+          countryName: parsed.country,
+          categoriesList: parsed.categories
+        });
+      });
+      renderFilterDropdowns();
+      filterAndRenderChannels();
+
+      if (!currentChannelId && allChannels.length > 0) {
+        playChannel(allChannels[0].id);
+      } else if (currentChannelId) {
+        const activeCh = allChannels.find(c => c.id === currentChannelId);
+        if (activeCh) renderCurrentChannelMeta(activeCh);
+      }
+    });
+
+    function renderFilterDropdowns() {
+      const countriesSet = new Set();
+      const categoriesSet = new Set();
+
+      allChannels.forEach(ch => {
+        const parsed = ch.categoriesList ? { country: ch.countryName, categories: ch.categoriesList } : parseCountryAndCategories(ch.category);
+        if (parsed.country) countriesSet.add(parsed.country);
+        parsed.categories.forEach(cat => categoriesSet.add(cat));
+      });
+
+      const countrySelect = document.getElementById('country-select');
+      if (countrySelect) {
+        const countries = Array.from(countriesSet);
+        if (activeCountry !== 'Todos' && !countries.includes(activeCountry)) activeCountry = 'Todos';
+        countrySelect.innerHTML =
+          `<option value="Todos">País: Todos</option>` +
+          countries.map(c => `<option value="${c.replace(/"/g, '&quot;')}" ${activeCountry === c ? 'selected' : ''}>${c}</option>`).join('');
+      }
+
+      const categorySelect = document.getElementById('category-select');
+      if (categorySelect) {
+        const categories = Array.from(categoriesSet);
+        if (activeCategory !== 'Todos' && !categories.includes(activeCategory)) activeCategory = 'Todos';
+        categorySelect.innerHTML =
+          `<option value="Todos">Categoría: Todas</option>` +
+          categories.map(cat => `<option value="${cat.replace(/"/g, '&quot;')}" ${activeCategory === cat ? 'selected' : ''}>${cat}</option>`).join('');
+      }
+    }
+
+    function applyFilters({ autoPlayFirstIfOutside = false } = {}) {
+      filterAndRenderChannels();
+      if (autoPlayFirstIfOutside && filteredChannels.length > 0) {
+        const stillInFilter = filteredChannels.some(ch => ch.id === currentChannelId);
+        if (!stillInFilter) {
+          playChannel(filteredChannels[0].id);
+        }
+      }
+    }
+
+    window.setCountry = (country) => {
+      activeCountry = country || 'Todos';
+      applyFilters({ autoPlayFirstIfOutside: true });
+    };
+
+    window.setCategory = (cat) => {
+      activeCategory = cat || 'Todos';
+      applyFilters({ autoPlayFirstIfOutside: true });
+    };
+
+    document.getElementById('search-input').addEventListener('input', () => {
+      filterAndRenderChannels();
+    });
+
+    function renderCurrentChannelMeta(ch) {
+      if (!ch) return;
+      document.getElementById('current-title').textContent = ch.name || '';
+
+      const metaEl = document.getElementById('current-meta');
+      if (!metaEl) return;
+
+      const country = ch.countryName || '';
+      const cats = ch.categoriesList || [];
+      const pills = [];
+
+      if (country) {
+        pills.push(
+          `<span class="text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-0.5 rounded-md font-medium">${country}</span>`
+        );
+      }
+
+      cats.forEach(cat => {
+        pills.push(
+          `<span class="text-xs bg-zinc-800 text-zinc-200 border border-zinc-700 px-2.5 py-0.5 rounded-md">${cat}</span>`
+        );
+      });
+
+      metaEl.innerHTML = pills.join('');
+    }
+
+    function filterAndRenderChannels() {
+      const term = document.getElementById('search-input').value.toLowerCase();
+      filteredChannels = allChannels.filter(ch => {
+        const country = ch.countryName || '';
+        const cats = ch.categoriesList || [];
+        const matchesCountry = activeCountry === 'Todos' || country === activeCountry;
+        const matchesCat = activeCategory === 'Todos' || cats.includes(activeCategory);
+        const matchesSearch = (ch.name || '').toLowerCase().includes(term);
+        return matchesCountry && matchesCat && matchesSearch;
+      });
+
+      const listEl = document.getElementById('channel-list');
+      if (filteredChannels.length === 0) {
+        listEl.innerHTML = `<div class="p-8 text-center text-zinc-500 text-sm">No se encontraron canales.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filteredChannels.map((ch, idx) => {
+        const cats = ch.categoriesList || [];
+        const countryTag = ch.countryName
+          ? `<span class="text-[10px] bg-indigo-950/80 text-indigo-300 border border-indigo-700/60 px-1.5 py-0.5 rounded-md whitespace-nowrap">${ch.countryName}</span>`
+          : '';
+        const badgesHtml = cats.map(c =>
+          `<span class="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">${c}</span>`
+        ).join('');
+
+        return `
+          <div tabindex="0" onclick="playChannel('${ch.id}')" onkeydown="if(event.key==='Enter'){playChannel('${ch.id}')}" class="tv-focusable flex items-center gap-3 p-3 cursor-pointer hover:bg-zinc-800/60 transition ${ch.id === currentChannelId ? 'channel-active' : ''}">
+            <span class="text-xs font-mono text-zinc-500 w-5 text-right">${idx + 1}</span>
+            <img src="${ch.logo || 'https://via.placeholder.com/40/18181b/6366f1?text=TV'}" loading="lazy" class="w-10 h-10 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <h4 class="text-sm font-medium text-zinc-100 truncate">${ch.name}</h4>
+                ${countryTag}
+                ${badgesHtml}
+              </div>
+            </div>
+            ${ch.id === currentChannelId ? '<i class="fa-solid fa-volume-high text-indigo-400 text-xs animate-pulse"></i>' : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function startVideoPlayback(video) {
+      clearTimeout(signalTimeout);
+      hideOfflineState();
+      video.muted = false;
+      updateMuteIcon(false);
+      try {
+        await video.play();
+      } catch (err) {
+        if (isApkOrStandalone) {
+          video.muted = false;
+          updateMuteIcon(false);
+        } else {
+          video.muted = true;
+          updateMuteIcon(true);
+          try { await video.play(); } catch (e2) {}
+        }
+      }
+    }
+
+    function renderIframeStream(rawUrl, type, forceUnmuted = false) {
+      const wrapper = document.getElementById('player-wrapper');
+      wrapper.innerHTML = '';
+      currentIframeEl = null;
+      clearTimeout(signalTimeout);
+
+      const muteParam = (!forceUnmuted && !isApkOrStandalone && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) ? 1 : 0;
+      updateMuteIcon(muteParam === 1);
+
+      const embedUrl = buildEmbedUrl(rawUrl, type, muteParam);
+      if (!embedUrl) {
+        showOfflineState();
+        return;
+      }
+
+      const iframe = document.createElement('iframe');
+      iframe.src = embedUrl;
+      iframe.allow = "autoplay; fullscreen; encrypted-media; picture-in-picture; web-share";
+      iframe.allowFullscreen = true;
+      iframe.setAttribute("allowtransparency", "true");
+      iframe.referrerPolicy = "strict-origin-when-cross-origin";
+
+      iframe.onload = () => {
+        clearTimeout(signalTimeout);
+        hideOfflineState();
+      };
+      iframe.onerror = () => {
+        clearTimeout(signalTimeout);
+        showOfflineState();
+      };
+
+      wrapper.appendChild(iframe);
+      currentIframeEl = iframe;
+    }
+
+    // ==========================================
+    // FUNCIÓN PRINCIPAL DE REPRODUCCIÓN (MODIFICADA DE FORMA SEGURA)
+    // ==========================================
+    window.playChannel = async (channelId) => {
+      const ch = allChannels.find(c => c.id === channelId);
+      if (!ch) return;
+      currentChannelId = ch.id;
+
+      hideOfflineState();
+      clearTimeout(signalTimeout);
+
+      renderCurrentChannelMeta(ch);
+      const overlayName = document.getElementById('overlay-channel-name');
+      if (overlayName) overlayName.textContent = ch.name || '';
+
+      const logoEl = document.getElementById('current-logo');
+      const overlayLogo = document.getElementById('overlay-channel-logo');
+      if (ch.logo) {
+        logoEl.src = ch.logo;
+        logoEl.classList.remove('hidden');
+        if (overlayLogo) { overlayLogo.src = ch.logo; overlayLogo.classList.remove('hidden'); }
+      } else {
+        logoEl.classList.add('hidden');
+        if (overlayLogo) overlayLogo.classList.add('hidden');
+      }
+
+      filterAndRenderChannels();
+      showControlsTemporarily();
+
+      const wrapper = document.getElementById('player-wrapper');
+      if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
+      currentVideoEl = null;
+      currentIframeEl = null;
+      wrapper.innerHTML = '';
+
+      let rawUrl = (ch.url || '').trim();
+      if (!rawUrl) {
+        showOfflineState();
+        return;
+      }
+
+      let type = detectStreamType(rawUrl, ch.type);
+
+      // --- INTERCEPTOR DAILYMOTION ---
+      if (type === 'dailymotion') {
+        let videoId = '';
+        if (rawUrl.includes('/video/')) videoId = rawUrl.split('/video/')[1].split('?')[0].split('_')[0];
+        else if (rawUrl.includes('dai.ly/')) videoId = rawUrl.split('dai.ly/')[1].split('?')[0];
+
+        if (videoId) {
+          wrapper.innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 gap-3 bg-black"><i class="fa-solid fa-circle-notch fa-spin text-3xl text-indigo-500"></i><span class="text-sm">Procesando señal de Dailymotion...</span></div>`;
+          
+          try {
+            const metaUrl = `https://www.dailymotion.com/player/metadata/video/${videoId}`;
+            let response = await fetch(metaUrl, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' } });
+            
+            if (!response.ok || response.headers.get('content-type')?.includes('text/html')) {
+              response = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(metaUrl)}`);
+            }
+            
+            if (response.ok) {
+              const data = await response.json();
+              if (data?.qualities?.auto?.length > 0) {
+                rawUrl = data.qualities.auto[0].url; // Reemplazamos con la URL m3u8 real
+                type = 'hls'; // ¡Forzamos el tipo a HLS para usar tu reproductor nativo!
+              }
+            }
+          } catch (e) {
+            console.warn("Fallo en extracción Dailymotion, usando fallback iframe", e);
+          }
+
+          // Si después del intento sigue siendo 'dailymotion' (falló la extracción), usamos el iframe original como respaldo
+          if (type === 'dailymotion') {
+            renderIframeStream(ch.url, 'dailymotion', false);
+            return;
+          }
+        } else {
+          renderIframeStream(ch.url, 'dailymotion', false);
+          return;
+        }
+      }
+      // --- FIN INTERCEPTOR ---
+
+      if (type === 'hls') {
+        if (window.location.protocol === 'https:' && /^http:\/\//i.test(rawUrl)) {
+          showOfflineState();
+          return;
+        }
+
+        const video = document.createElement('video');
+        video.controls = false;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.setAttribute('webkit-playsinline', 'true');
+        video.setAttribute('playsinline', 'true');
+        video.setAttribute('controlsList', 'nodownload noplaybackrate');
+        wrapper.appendChild(video);
+        currentVideoEl = video;
+
+        video.addEventListener('play', () => {
+          clearTimeout(signalTimeout);
+          hideOfflineState();
+          updatePlayPauseIcon(false);
+        });
+        video.addEventListener('pause', () => updatePlayPauseIcon(true));
+        video.addEventListener('volumechange', () => {
+          updateMuteIcon(video.muted || video.volume === 0);
+        });
+        video.addEventListener('error', () => {
+          clearTimeout(signalTimeout);
+          showOfflineState();
+        });
+
+        signalTimeout = setTimeout(() => {
+          if (video.readyState < 2) {
+            showOfflineState();
+          }
+        }, 12000);
+
+        if (Hls.isSupported()) {
+          hlsInstance = new Hls({
+            enableWorker: true,
+            lowLatencyMode: true,
+            backBufferLength: 30
+          });
+          hlsInstance.loadSource(rawUrl);
+          hlsInstance.attachMedia(video);
+          hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => startVideoPlayback(video));
+          hlsInstance.on(Hls.Events.ERROR, (event, data) => {
+            if (data.fatal) {
+              clearTimeout(signalTimeout);
+              showOfflineState();
+            }
+          });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = rawUrl;
+          video.addEventListener('loadedmetadata', () => startVideoPlayback(video));
+        }
+      } else {
+        renderIframeStream(rawUrl, type, false);
+      }
+    };
+
+    function detectStreamType(url, forcedType) {
+      if (forcedType && forcedType !== 'auto') return forcedType;
+      const lower = url.toLowerCase();
+      if (lower.includes('.m3u8')) return 'hls';
+      if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'youtube';
+      if (lower.includes('twitch.tv')) return 'twitch';
+      if (lower.includes('dailymotion.com') || lower.includes('dai.ly')) return 'dailymotion';
+      return 'iframe';
+    }
+
+    function appendQueryParams(url, paramsObj) {
+      try {
+        const u = new URL(url);
+        Object.entries(paramsObj).forEach(([k, v]) => {
+          if (!u.searchParams.has(k)) u.searchParams.set(k, v);
+        });
+        return u.toString();
+      } catch (e) {
+        const sep = url.includes('?') ? '&' : '?';
+        const qs = Object.entries(paramsObj).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+        return `${url}${sep}${qs}`;
+      }
+    }
+
+    function buildEmbedUrl(url, type, startMuted = 0) {
+      const host = window.location.hostname || 'localhost';
+
+      if (type === 'youtube') {
+        let id = '';
+        if (url.includes('v=')) id = url.split('v=')[1].split('&')[0];
+        else if (url.includes('youtu.be/')) id = url.split('youtu.be/')[1].split('?')[0];
+        else if (url.includes('/live/')) id = url.split('/live/')[1].split('?')[0];
+        else if (url.includes('/embed/')) id = url.split('/embed/')[1].split('?')[0];
+
+        if (id && id !== 'live' && !id.startsWith('@')) {
+          return `https://www.youtube.com/embed/${id}?autoplay=1&mute=${startMuted}&playsinline=1&rel=0&modestbranding=1`;
+        }
+
+        const channelMatch = url.match(/youtube\.com\/(channel\/[^/?#]+|@[^/?#]+)/i);
+        if (channelMatch && channelMatch[1]) {
+          const handleOrChannel = channelMatch[1];
+          if (handleOrChannel.startsWith('channel/UC')) {
+            const ucId = handleOrChannel.replace('channel/', '');
+            return `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(ucId)}&autoplay=1&mute=${startMuted}&playsinline=1&rel=0&modestbranding=1`;
+          }
+          return '';
+        }
+
+        return '';
+      }
+
+      if (type === 'twitch') {
+        const clean = url.replace(/^https?:\/\/(www\.|m\.)?twitch\.tv\//i, '').split('/')[0].split('?')[0];
+        if (!clean) return '';
+        const parents = [...new Set([host, 'localhost', '127.0.0.1'])].map(p => `parent=${encodeURIComponent(p)}`).join('&');
+        return `https://player.twitch.tv/?channel=${encodeURIComponent(clean)}&${parents}&autoplay=true&muted=${startMuted === 1 ? 'true' : 'false'}&playsinline=true`;
+      }
+
+      if (type === 'dailymotion') {
+        let id = '';
+        if (url.includes('/video/')) id = url.split('/video/')[1].split('?')[0].split('_')[0];
+        else if (url.includes('dai.ly/')) id = url.split('dai.ly/')[1].split('?')[0];
+        if (!id) return '';
+        return `https://geo.dailymotion.com/player.html?video=${encodeURIComponent(id)}&autoplay=1&mute=${startMuted}`;
+      }
+
+      return appendQueryParams(url, {
+        autoplay: '1',
+        muted: startMuted === 1 ? '1' : '0'
+      });
+    }
+
+    function updatePlayPauseIcon(isPaused) {
+      const icon = document.getElementById('icon-play-pause');
+      icon.className = isPaused ? 'fa-solid fa-play text-xs sm:text-sm' : 'fa-solid fa-pause text-xs sm:text-sm';
+    }
+
+    function updateMuteIcon(isMuted) {
+      const icon = document.getElementById('icon-mute');
+      const visBtn = document.getElementById('btn-audio-visible');
+      icon.className = isMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high';
+
+      const showBtn = Boolean(isMuted && !isApkOrStandalone);
+      if (visBtn) {
+        visBtn.classList.toggle('hidden', !showBtn);
+        visBtn.classList.toggle('flex', showBtn);
+      }
+    }
+
+    window.togglePlayPause = () => {
+      if (currentVideoEl) {
+        if (currentVideoEl.paused) currentVideoEl.play().catch(() => {});
+        else currentVideoEl.pause();
+      } else if (currentChannelId) {
+        const ch = allChannels.find(c => c.id === currentChannelId);
+        if (!ch) return;
+        const cleanUrl = (ch.url || '').trim();
+        const type = detectStreamType(cleanUrl, ch.type);
+        renderIframeStream(cleanUrl, type, true);
+      }
+      showControlsTemporarily();
+    };
+
+    window.toggleMute = () => {
+      if (currentVideoEl) {
+        currentVideoEl.muted = !currentVideoEl.muted;
+        if (!currentVideoEl.muted && currentVideoEl.paused) {
+          currentVideoEl.play().catch(() => {});
+        }
+        updateMuteIcon(currentVideoEl.muted);
+      } else if (currentChannelId) {
+        const ch = allChannels.find(c => c.id === currentChannelId);
+        if (!ch) return;
+        const cleanUrl = (ch.url || '').trim();
+        const type = detectStreamType(cleanUrl, ch.type);
+        updateMuteIcon(false);
+        renderIframeStream(cleanUrl, type, true);
+      }
+      showControlsTemporarily();
+    };
+
+    window.togglePiP = async () => {
+      try {
+        if (!currentVideoEl) return;
+        if (document.pictureInPictureElement) {
+          await document.exitPictureInPicture();
+        } else if (document.pictureInPictureEnabled && currentVideoEl.requestPictureInPicture) {
+          await currentVideoEl.requestPictureInPicture();
+        }
+      } catch (err) {}
+    };
+
+    window.toggleFullscreen = async () => {
+      const shell = document.getElementById('player-shell');
+      const isFs = document.fullscreenElement || document.webkitFullscreenElement;
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+      if (!isFs) {
+        try {
+          if (shell.requestFullscreen) await shell.requestFullscreen();
+          else if (shell.webkitRequestFullscreen) await shell.webkitRequestFullscreen();
+
+          if (isMobile && screen.orientation && screen.orientation.lock) {
+            await screen.orientation.lock('landscape').catch(() => {});
+          }
+          showControlsTemporarily();
+        } catch (err) {}
+      } else {
+        try {
+          if (screen.orientation && screen.orientation.unlock) {
+            screen.orientation.unlock();
+          }
+          if (document.exitFullscreen) await document.exitFullscreen();
+          else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+        } catch (err) {}
+      }
+    };
+
+    function syncFullscreenState() {
+      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      const icon = document.getElementById('icon-fs');
+      const label = document.getElementById('label-fs');
+      if (icon) {
+        if (isFs && isAndroidMobile) {
+          icon.className = 'fa-solid fa-down-left-and-up-right-to-center';
+        } else {
+          icon.className = isFs ? 'fa-solid fa-compress' : 'fa-solid fa-expand';
+        }
+      }
+      if (label) {
+        if (isFs && isAndroidMobile) {
+          label.classList.add('hidden');
+        } else {
+          label.textContent = isFs ? 'Minimizar' : 'Completa';
+          label.classList.toggle('hidden', isAndroidMobile);
+        }
+      }
+      if (!isFs && screen.orientation && screen.orientation.unlock) {
+        screen.orientation.unlock();
+      }
+      showControlsTemporarily();
+    }
+
+    document.addEventListener('fullscreenchange', syncFullscreenState);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenState);
+
+    function showControlsTemporarily() {
+      const layer = document.getElementById('custom-controls-layer');
+      layer.classList.remove('controls-hidden');
+      clearTimeout(controlsTimer);
+      controlsTimer = setTimeout(() => {
+        layer.classList.add('controls-hidden');
+      }, 3500);
+    }
+
+    window.handlePlayerTap = () => {
+      const layer = document.getElementById('custom-controls-layer');
+      if (layer.classList.contains('controls-hidden')) {
+        showControlsTemporarily();
+      } else {
+        layer.classList.add('controls-hidden');
+      }
+    };
+
+    const playerShell = document.getElementById('player-shell');
+    playerShell.addEventListener('mousemove', showControlsTemporarily);
+    playerShell.addEventListener('touchstart', showControlsTemporarily, { passive: true });
+    showControlsTemporarily();
+
+    function getNavigationPool() {
+      return filteredChannels.length > 0 ? filteredChannels : allChannels;
+    }
+
+    window.nextChannel = () => {
+      const pool = getNavigationPool();
+      if (!pool.length) return;
+      const idx = pool.findIndex(c => c.id === currentChannelId);
+      const nextIdx = idx === -1 ? 0 : (idx + 1) % pool.length;
+      playChannel(pool[nextIdx].id);
+    };
+
+    window.prevChannel = () => {
+      const pool = getNavigationPool();
+      if (!pool.length) return;
+      const idx = pool.findIndex(c => c.id === currentChannelId);
+      const prevIdx = idx === -1 ? pool.length - 1 : (idx - 1 + pool.length) % pool.length;
+      playChannel(pool[prevIdx].id);
+    };
+
+    window.reloadChannel = () => {
+      if (currentChannelId) playChannel(currentChannelId);
+    };
+
+    window.openSuggestModal = () => {
+      document.getElementById('suggest-modal').classList.replace('hidden', 'flex');
+    };
+    window.closeSuggestModal = () => {
+      document.getElementById('suggest-modal').classList.replace('flex', 'hidden');
+    };
+
+    document.getElementById('suggest-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('sug-submit-btn');
+      btn.disabled = true;
+      btn.textContent = "Enviando...";
+
+      try {
+        await addDoc(collection(db, "suggestions"), {
+          name: document.getElementById('sug-name').value.trim(),
+          category: document.getElementById('sug-category').value.trim() || 'General',
+          url: document.getElementById('sug-url').value.trim(),
+          createdAt: new Date().toISOString()
+        });
+        alert("¡Gracias! Tu sugerencia fue enviada al administrador.");
+        document.getElementById('suggest-form').reset();
+        closeSuggestModal();
+      } catch (err) {
+        alert("Error al enviar sugerencia.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Enviar Sugerencia";
+      }
+    });
+
+    loadAds();
+  </script>
+</body>
+</html>
