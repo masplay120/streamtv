@@ -5,7 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Panel Administrador | StreamTV</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Hls.js para probar señales M3U8 en el probador -->
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
+  <style>
+    .preview-box {
+      position: relative;
+      width: 100%;
+      padding-bottom: 56.25%;
+      background: #000;
+      overflow: hidden;
+      border-radius: 0.75rem;
+    }
+    .preview-box video,
+    .preview-box iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+  </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 min-h-screen font-sans">
 
@@ -50,7 +70,7 @@
     </header>
 
     <main class="max-w-7xl mx-auto p-6 space-y-8">
-      
+
       <!-- SECCIÓN 1: AGREGAR / EDITAR CANAL -->
       <section class="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
         <h2 id="form-title" class="font-bold text-base mb-4 flex items-center gap-2 text-indigo-400">
@@ -58,7 +78,7 @@
         </h2>
         <form id="channel-form" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4 text-sm">
           <input type="hidden" id="edit-id">
-          
+
           <div class="lg:col-span-2">
             <label class="block text-xs text-zinc-400 mb-1">Nombre del Canal *</label>
             <input type="text" id="ch-name" required placeholder="Ej: Telefe HD" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
@@ -96,15 +116,59 @@
             <input type="url" id="ch-url" required placeholder="https://..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
           </div>
 
-          <div class="md:col-span-2 flex items-end gap-2">
+          <div class="md:col-span-2 flex items-end gap-2 flex-wrap">
+            <!-- Botón del probador de señal antes de guardar -->
+            <button type="button" onclick="testCurrentStream()" class="bg-amber-600 hover:bg-amber-500 text-zinc-950 font-semibold px-4 py-2 rounded-lg transition flex items-center gap-1.5">
+              <i class="fa-solid fa-play"></i>
+              <span>Probar Señal</span>
+            </button>
+
             <button type="submit" id="save-ch-btn" class="flex-1 bg-indigo-600 hover:bg-indigo-500 py-2 rounded-lg font-medium transition">
               Guardar Canal
             </button>
+
             <button type="button" id="cancel-edit-btn" onclick="resetChannelForm()" class="hidden bg-zinc-800 hover:bg-zinc-700 px-4 py-2 rounded-lg">
               Cancelar
             </button>
           </div>
         </form>
+
+        <!-- PROBADOR PREVIO DE SEÑAL -->
+        <div id="stream-tester-panel" class="mt-6 pt-5 border-t border-zinc-800 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div class="lg:col-span-7">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                <i class="fa-solid fa-flask"></i> Probador Previo (No guarda en Firebase)
+              </span>
+              <button type="button" onclick="clearTester()" class="text-xs text-zinc-400 hover:text-white">
+                Limpiar prueba
+              </button>
+            </div>
+            <div id="tester-player-wrapper" class="preview-box border border-zinc-800">
+              <div class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 text-xs gap-2 p-4 text-center">
+                <i class="fa-solid fa-satellite-dish text-2xl text-zinc-600"></i>
+                <span>Ingresa una URL arriba y pulsa <strong>Probar Señal</strong> para verificarla antes de publicar.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 bg-zinc-950 border border-zinc-800 rounded-xl p-4 space-y-3 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="text-zinc-400">Estado de prueba:</span>
+              <span id="tester-status-badge" class="px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-300 font-medium">Sin probar</span>
+            </div>
+            <div>
+              <span class="text-zinc-400 block mb-0.5">Tipo detectado / usado:</span>
+              <span id="tester-detected-type" class="font-mono text-indigo-400">—</span>
+            </div>
+            <div>
+              <span class="text-zinc-400 block mb-0.5">Diagnóstico rápido:</span>
+              <p id="tester-diag-text" class="text-zinc-300 leading-relaxed">
+                Verifica que el reproductor cargue y reproduzca sin bloqueo de protocolo (HTTP en sitio HTTPS) ni CORS.
+              </p>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- SECCIÓN 2: LISTA DE CANALES ACTIVOS -->
@@ -168,6 +232,8 @@
     import { collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query, orderBy, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
     let channelsCache = [];
+    let testerHls = null;
+    let testerTimeout = null;
 
     // Control de Sesión
     onAuthStateChanged(auth, (user) => {
@@ -178,6 +244,7 @@
       } else {
         document.getElementById('login-screen').classList.remove('hidden');
         document.getElementById('admin-dashboard').classList.add('hidden');
+        clearTester();
       }
     });
 
@@ -194,6 +261,186 @@
     });
 
     document.getElementById('logout-btn').addEventListener('click', () => signOut(auth));
+
+    // --- PROBADOR PREVIO DE SEÑAL ---
+    function setTesterStatus(label, badgeClass, diagMessage, typeText = '—') {
+      const badge = document.getElementById('tester-status-badge');
+      const diag = document.getElementById('tester-diag-text');
+      const typeEl = document.getElementById('tester-detected-type');
+      if (badge) {
+        badge.textContent = label;
+        badge.className = `px-2.5 py-0.5 rounded-full font-medium ${badgeClass}`;
+      }
+      if (diag) diag.textContent = diagMessage;
+      if (typeEl) typeEl.textContent = typeText;
+    }
+
+    function detectStreamType(url, forcedType) {
+      if (forcedType && forcedType !== 'auto') return forcedType;
+      const lower = (url || '').toLowerCase();
+      if (lower.includes('.m3u8')) return 'hls';
+      if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'youtube';
+      if (lower.includes('twitch.tv')) return 'twitch';
+      if (lower.includes('dailymotion.com') || lower.includes('dai.ly')) return 'dailymotion';
+      return 'iframe';
+    }
+
+    function buildTesterEmbedUrl(url, type) {
+      const host = window.location.hostname || 'localhost';
+
+      if (type === 'youtube') {
+        let id = '';
+        if (url.includes('v=')) id = url.split('v=')[1].split('&')[0];
+        else if (url.includes('youtu.be/')) id = url.split('youtu.be/')[1].split('?')[0];
+        else if (url.includes('/live/')) id = url.split('/live/')[1].split('?')[0];
+        else if (url.includes('/embed/')) id = url.split('/embed/')[1].split('?')[0];
+
+        if (id && id !== 'live' && !id.startsWith('@')) {
+          return `https://www.youtube.com/embed/${id}?autoplay=1&mute=0&playsinline=1&rel=0&modestbranding=1`;
+        }
+
+        const channelMatch = url.match(/youtube\.com\/(channel\/[^/?#]+|@[^/?#]+)/i);
+        if (channelMatch && channelMatch[1] && channelMatch[1].startsWith('channel/UC')) {
+          const ucId = channelMatch[1].replace('channel/', '');
+          return `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(ucId)}&autoplay=1&mute=0&playsinline=1&rel=0&modestbranding=1`;
+        }
+        return '';
+      }
+
+      if (type === 'twitch') {
+        const clean = url.replace(/^https?:\/\/(www\.|m\.)?twitch\.tv\//i, '').split('/')[0].split('?')[0];
+        if (!clean) return '';
+        const parents = [...new Set([host, 'localhost', '127.0.0.1'])].map(p => `parent=${encodeURIComponent(p)}`).join('&');
+        return `https://player.twitch.tv/?channel=${encodeURIComponent(clean)}&${parents}&autoplay=true&muted=false&playsinline=true`;
+      }
+
+      if (type === 'dailymotion') {
+        let id = '';
+        if (url.includes('/video/')) id = url.split('/video/')[1].split('?')[0].split('_')[0];
+        else if (url.includes('dai.ly/')) id = url.split('dai.ly/')[1].split('?')[0];
+        if (!id) return '';
+        return `https://geo.dailymotion.com/player.html?video=${encodeURIComponent(id)}&autoplay=1&mute=0`;
+      }
+
+      return url;
+    }
+
+    window.clearTester = () => {
+      clearTimeout(testerTimeout);
+      if (testerHls) {
+        testerHls.destroy();
+        testerHls = null;
+      }
+      const wrapper = document.getElementById('tester-player-wrapper');
+      if (wrapper) {
+        wrapper.innerHTML = `
+          <div class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 text-xs gap-2 p-4 text-center">
+            <i class="fa-solid fa-satellite-dish text-2xl text-zinc-600"></i>
+            <span>Ingresa una URL arriba y pulsa <strong>Probar Señal</strong> para verificarla antes de publicar.</span>
+          </div>
+        `;
+      }
+      setTesterStatus('Sin probar', 'bg-zinc-800 text-zinc-300', 'Verifica que el reproductor cargue y reproduzca sin bloqueo de protocolo ni CORS.');
+    };
+
+    window.testCurrentStream = () => {
+      const rawUrl = document.getElementById('ch-url').value.trim();
+      const forcedType = document.getElementById('ch-type').value;
+
+      clearTimeout(testerTimeout);
+      if (testerHls) {
+        testerHls.destroy();
+        testerHls = null;
+      }
+
+      const wrapper = document.getElementById('tester-player-wrapper');
+      wrapper.innerHTML = '';
+
+      if (!rawUrl) {
+        setTesterStatus('URL vacía', 'bg-amber-500/20 text-amber-300', 'Escribe o pega una URL de transmisión antes de probar.');
+        return;
+      }
+
+      const type = detectStreamType(rawUrl, forcedType);
+      setTesterStatus('Probando...', 'bg-indigo-500/20 text-indigo-300', 'Cargando señal en el reproductor de prueba...', type.toUpperCase());
+
+      if (type === 'hls') {
+        if (window.location.protocol === 'https:' && /^http:\/\//i.test(rawUrl)) {
+          setTesterStatus(
+            'Bloqueada (HTTP/HTTPS)',
+            'bg-red-500/20 text-red-300',
+            'La señal usa HTTP en un sitio HTTPS. Los navegadores bloquean contenido mixto a menos que se use un stream HTTPS o proxy compatible.',
+            'HLS (M3U8)'
+          );
+          return;
+        }
+
+        const video = document.createElement('video');
+        video.controls = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        wrapper.appendChild(video);
+
+        video.addEventListener('playing', () => {
+          clearTimeout(testerTimeout);
+          setTesterStatus('Señal activa', 'bg-emerald-500/20 text-emerald-300', 'La transmisión HLS cargó y se está reproduciendo.', 'HLS (M3U8)');
+        });
+
+        video.addEventListener('error', () => {
+          clearTimeout(testerTimeout);
+          setTesterStatus('Sin señal / Error', 'bg-red-500/20 text-red-300', 'No se pudo reproducir el stream (revisa si el enlace está activo o permite CORS).', 'HLS (M3U8)');
+        });
+
+        testerTimeout = setTimeout(() => {
+          if (video.readyState < 2) {
+            setTesterStatus('Tiempo agotado', 'bg-amber-500/20 text-amber-300', 'La señal tardó en responder o no envió datos de video.', 'HLS (M3U8)');
+          }
+        }, 12000);
+
+        if (Hls.isSupported()) {
+          testerHls = new Hls({ enableWorker: true, lowLatencyMode: true });
+          testerHls.loadSource(rawUrl);
+          testerHls.attachMedia(video);
+          testerHls.on(Hls.Events.MANIFEST_PARSED, () => {
+            video.play().catch(() => {});
+          });
+          testerHls.on(Hls.Events.ERROR, (event, data) => {
+            if (data.fatal) {
+              clearTimeout(testerTimeout);
+              setTesterStatus('Fallo HLS / CORS', 'bg-red-500/20 text-red-300', 'Error fatal al leer el manifiesto o segmentos HLS.', 'HLS (M3U8)');
+            }
+          });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = rawUrl;
+          video.play().catch(() => {});
+        } else {
+          setTesterStatus('No soportado', 'bg-amber-500/20 text-amber-300', 'Este navegador no soporta HLS de forma nativa.', 'HLS (M3U8)');
+        }
+      } else {
+        const embedUrl = buildTesterEmbedUrl(rawUrl, type);
+        if (!embedUrl) {
+          setTesterStatus('URL no compatible', 'bg-amber-500/20 text-amber-300', 'El enlace no tiene un formato embebible válido para este tipo de reproductor.', type.toUpperCase());
+          return;
+        }
+
+        const iframe = document.createElement('iframe');
+        iframe.src = embedUrl;
+        iframe.allow = "autoplay; fullscreen; encrypted-media; picture-in-picture; web-share";
+        iframe.allowFullscreen = true;
+        iframe.referrerPolicy = "strict-origin-when-cross-origin";
+
+        iframe.onload = () => {
+          clearTimeout(testerTimeout);
+          setTesterStatus('Frame cargado', 'bg-emerald-500/20 text-emerald-300', 'El reproductor externo cargó el frame. Comprueba visualmente que reproduzca y no tenga bloqueo de inserción.', type.toUpperCase());
+        };
+        iframe.onerror = () => {
+          clearTimeout(testerTimeout);
+          setTesterStatus('Error de frame', 'bg-red-500/20 text-red-300', 'No se pudo cargar el reproductor externo.', type.toUpperCase());
+        };
+
+        wrapper.appendChild(iframe);
+      }
+    };
 
     function initAdminData() {
       // Cargar Canales
@@ -286,6 +533,7 @@
         await addDoc(collection(db, "channels"), payload);
       }
       resetChannelForm();
+      clearTester();
     });
 
     window.editChannel = (id) => {
@@ -311,6 +559,7 @@
       document.getElementById('form-title').innerHTML = `<i class="fa-solid fa-plus-circle"></i> Agregar Nuevo Canal`;
       document.getElementById('save-ch-btn').textContent = "Guardar Canal";
       document.getElementById('cancel-edit-btn').classList.add('hidden');
+      clearTester();
     };
 
     window.deleteChannel = async (id) => {
