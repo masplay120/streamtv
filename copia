@@ -1,1 +1,1070 @@
-tttttttttttttttttttttttt
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>StreamTV Live | Televisión en Vivo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
+  <style>
+    * { -webkit-tap-highlight-color: transparent; }
+    body {
+      background-color: #09090b;
+      color: #f4f4f5;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+      overscroll-behavior-y: none;
+    }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: #18181b; }
+    ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #6366f1; }
+
+    .channel-active {
+      background: linear-gradient(90deg, rgba(99,102,241,0.28) 0%, rgba(24,24,27,0.85) 100%);
+      border-left: 4px solid #6366f1;
+    }
+
+    .aspect-video-container {
+      position: relative;
+      width: 100%;
+      padding-bottom: 56.25%;
+      background: #000;
+      overflow: hidden;
+    }
+    .aspect-video-container video,
+    .aspect-video-container iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+
+    video::-webkit-media-controls { display: none !important; }
+    video::-webkit-media-controls-enclosure { display: none !important; }
+
+    /* Fullscreen estable en Móvil, APK, PC y Android TV */
+    #player-shell:fullscreen,
+    #player-shell:-webkit-full-screen {
+      width: 100vw !important;
+      height: 100vh !important;
+      max-width: 100vw !important;
+      max-height: 100vh !important;
+      border: none !important;
+      border-radius: 0 !important;
+      background: #000 !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      z-index: 9999 !important;
+    }
+    #player-shell:fullscreen .aspect-video-container,
+    #player-shell:-webkit-full-screen .aspect-video-container {
+      padding-bottom: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+    }
+    #player-shell:fullscreen video,
+    #player-shell:-webkit-full-screen video,
+    #player-shell:fullscreen iframe,
+    #player-shell:-webkit-full-screen iframe {
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: contain;
+    }
+
+    .controls-fade {
+      transition: opacity 0.25s ease;
+    }
+    .controls-hidden {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+
+    /* [MOD 2] Indicador visual central de volumen físico */
+    #volume-hud {
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    .tv-focusable:focus,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 3px solid #818cf8 !important;
+      outline-offset: 2px;
+    }
+
+    .signal-lost-bg {
+      background: radial-gradient(circle at center, rgba(39, 39, 42, 0.94) 0%, rgba(9, 9, 11, 0.99) 100%);
+    }
+
+    @media (min-width: 1536px) {
+      .tv-container { max-width: 1600px; }
+    }
+  </style>
+</head>
+<body oncontextmenu="return false;">
+
+  <!-- Barra Superior -->
+  <header class="bg-zinc-950/95 backdrop-blur-md border-b border-zinc-800 sticky top-0 z-40 px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/30 shrink-0">
+        <i class="fa-solid fa-tv text-white"></i>
+      </div>
+      <div class="min-w-0">
+        <h1 class="font-bold text-base sm:text-lg tracking-tight leading-none truncate">Stream<span class="text-indigo-500">TV</span></h1>
+        <div class="flex items-center gap-2 mt-0.5">
+          <span class="text-[10px] sm:text-[11px] text-emerald-400 flex items-center gap-1 font-medium">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> EN VIVO
+          </span>
+          <span id="device-badge" class="text-[10px] text-zinc-400 bg-zinc-900 border border-zinc-800 px-1.5 py-0.2 rounded"></span>
+        </div>
+      </div>
+    </div>
+
+    <button onclick="openSuggestModal()" class="bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-100 text-xs sm:text-sm px-3 py-2 rounded-lg border border-zinc-700 transition flex items-center gap-1.5 shrink-0">
+      <i class="fa-solid fa-plus text-indigo-400"></i>
+      <span>Sugerir Canal</span>
+    </button>
+  </header>
+
+  <!-- Publicidad Superior -->
+  <div id="ad-top" class="tv-container mx-auto px-3 sm:px-5 pt-2.5 empty:hidden flex justify-center"></div>
+
+  <!-- Contenido Principal -->
+  <main id="main-layout" class="tv-container mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+
+    <!-- Columna Izquierda -->
+    <div class="lg:col-span-8 flex flex-col gap-3 sm:gap-4">
+
+      <div id="player-shell" class="rounded-xl overflow-hidden border border-zinc-800 shadow-2xl bg-black relative group select-none">
+        <div id="player-wrapper" class="aspect-video-container">
+          <div id="player-placeholder" class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 gap-3">
+            <i class="fa-solid fa-circle-notch fa-spin text-3xl text-indigo-500"></i>
+          </div>
+        </div>
+
+        <!-- [MOD 5] Pantalla de error amigable sin botones de reintentar/siguiente ni mensajes técnicos -->
+        <div id="offline-overlay" class="hidden absolute inset-0 z-20 signal-lost-bg flex-col items-center justify-center text-center p-6">
+          <p class="text-sm sm:text-lg font-semibold text-zinc-100">
+            Temporalmente sin señal. Cambia al siguiente canal.
+          </p>
+        </div>
+
+        <!-- [MOD 2] Overlay central temporal para botones físicos de volumen -->
+        <div id="volume-hud" class="hidden pointer-events-none absolute inset-0 z-40 items-center justify-center">
+          <div class="bg-zinc-950/90 border border-white/15 px-5 py-4 rounded-2xl shadow-2xl flex flex-col items-center gap-2 min-w-[130px]">
+            <i id="volume-hud-icon" class="fa-solid fa-volume-high text-2xl text-indigo-400"></i>
+            <span id="volume-hud-value" class="text-sm font-bold text-white tabular-nums">100%</span>
+            <div class="w-24 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+              <div id="volume-hud-bar" class="h-full bg-indigo-500 transition-all duration-150" style="width: 100%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- [MOD 4] Menú superpuesto con nombre del canal arriba y controles abajo -->
+        <div id="custom-controls-layer" onclick="handlePlayerTap()" class="controls-fade absolute inset-0 z-30 flex flex-col justify-between bg-gradient-to-b from-black/80 via-transparent to-black/90 p-2.5 sm:p-4">
+
+          <!-- Encabezado superior superpuesto con el nombre del canal -->
+          <div class="flex items-center justify-between gap-2" onclick="event.stopPropagation()">
+            <div class="flex items-center gap-2.5 bg-black/60 backdrop-blur-sm border border-white/10 px-3 py-1.5 rounded-lg max-w-full">
+              <img id="overlay-channel-logo" src="" alt="" class="w-6 h-6 rounded object-contain bg-zinc-900 p-0.5 hidden shrink-0">
+              <span id="overlay-channel-name" class="text-xs sm:text-sm font-bold text-white truncate"></span>
+            </div>
+          </div>
+
+          <!-- Barra inferior de controles -->
+          <div class="flex items-center justify-between gap-2" onclick="event.stopPropagation()">
+
+            <!-- Izquierda: Play/Pausa + Mute/Activar Audio (sin barra de volumen nativa) -->
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button id="btn-play-pause" onclick="togglePlayPause()" title="Play / Pausa" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shadow-lg active:scale-95">
+                <i id="icon-play-pause" class="fa-solid fa-pause text-xs sm:text-sm"></i>
+              </button>
+
+              <button id="btn-mute" onclick="toggleMute()" title="Sonido" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-900/90 hover:bg-zinc-800 text-white border border-white/10 flex items-center justify-center text-xs sm:text-sm active:scale-95">
+                <i id="icon-mute" class="fa-solid fa-volume-high"></i>
+              </button>
+
+              <button id="btn-audio-visible" onclick="toggleMute()" class="hidden px-2.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs items-center gap-1 shadow-lg active:scale-95 shrink-0">
+                <i class="fa-solid fa-volume-xmark"></i>
+                <span>Activar audio</span>
+              </button>
+
+              <button onclick="reloadChannel()" title="Recargar señal" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-900/90 hover:bg-zinc-800 text-white border border-white/10 flex items-center justify-center text-xs sm:text-sm active:scale-95">
+                <i class="fa-solid fa-rotate-right"></i>
+              </button>
+            </div>
+
+            <!-- Centro: Cambiar de canal -->
+            <div class="flex items-center gap-1.5 bg-zinc-900/90 border border-white/10 px-2 py-1 rounded-full backdrop-blur-sm">
+              <button onclick="prevChannel()" title="Canal Anterior" class="px-2.5 py-1.5 rounded-full hover:bg-zinc-700 text-white flex items-center gap-1 text-xs font-medium active:scale-95">
+                <i class="fa-solid fa-backward-step"></i>
+                <span class="hidden sm:inline">Anterior</span>
+              </button>
+              <span class="text-zinc-600 text-xs">|</span>
+              <button onclick="nextChannel()" title="Siguiente Canal" class="px-2.5 py-1.5 rounded-full hover:bg-zinc-700 text-white flex items-center gap-1 text-xs font-medium active:scale-95">
+                <span class="hidden sm:inline">Siguiente</span>
+                <i class="fa-solid fa-forward-step"></i>
+              </button>
+            </div>
+
+            <!-- [MOD 1] Derecha: PiP solo icono, sin Chromecast, y minimizar solo icono en Android móvil -->
+            <div class="flex items-center gap-1.5">
+              <button id="btn-pip-desktop" onclick="togglePiP()" title="Imagen en Imagen" aria-label="Imagen en Imagen" class="hidden w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-900/90 hover:bg-zinc-800 text-white border border-white/10 items-center justify-center text-xs sm:text-sm active:scale-95">
+                <i class="fa-regular fa-clone"></i>
+              </button>
+
+              <button onclick="toggleFullscreen()" title="Pantalla Completa / Minimizar" aria-label="Pantalla Completa / Minimizar" class="px-3 h-9 sm:h-10 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center gap-1.5 text-xs sm:text-sm font-medium shadow-lg active:scale-95">
+                <i id="icon-fs" class="fa-solid fa-expand"></i>
+                <span id="label-fs" class="hidden sm:inline">Completa</span>
+              </button>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- [MOD 4 & MOD 7] Debajo del player: nombre del canal, país y categorías -->
+      <div class="bg-zinc-900/85 border border-zinc-800 rounded-xl p-3 sm:p-4 flex items-center gap-3">
+        <img id="current-logo" src="" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0 hidden">
+        <div class="min-w-0 flex-1 space-y-1.5">
+          <h2 id="current-title" class="font-bold text-base sm:text-lg text-white truncate"></h2>
+          <div id="current-meta" class="flex items-center gap-1.5 flex-wrap empty:hidden"></div>
+        </div>
+      </div>
+
+      <!-- Publicidad Inferior -->
+      <div id="ad-bottom" class="empty:hidden flex justify-center"></div>
+    </div>
+
+    <!-- Columna Derecha: Lista de Canales -->
+    <div class="lg:col-span-4 bg-zinc-900/85 border border-zinc-800 rounded-xl flex flex-col h-[460px] sm:h-[540px] lg:h-[640px]">
+      <div class="p-3 border-b border-zinc-800 space-y-2">
+        <div class="relative">
+          <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 text-sm"></i>
+          <input type="text" id="search-input" placeholder="Buscar canal..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-9 pr-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition">
+        </div>
+
+        <!-- [MOD 6 & MOD 7] Menús desplegables de País y Categoría -->
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div>
+            <label for="country-select" class="sr-only">País</label>
+            <select id="country-select" onchange="setCountry(this.value)" class="tv-focusable w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:border-indigo-500 focus:outline-none">
+              <option value="Todos">País: Todos</option>
+            </select>
+          </div>
+          <div>
+            <label for="category-select" class="sr-only">Categoría</label>
+            <select id="category-select" onchange="setCategory(this.value)" class="tv-focusable w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:border-indigo-500 focus:outline-none">
+              <option value="Todos">Categoría: Todas</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div id="channel-list" class="flex-1 overflow-y-auto divide-y divide-zinc-800/60"></div>
+    </div>
+
+  </main>
+
+  <!-- Modal Sugerir Canal -->
+  <div id="suggest-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl">
+      <div class="flex justify-between items-center mb-4">
+        <h3 class="font-bold text-lg flex items-center gap-2">
+          <i class="fa-solid fa-satellite-dish text-indigo-500"></i> Sugerir un Canal
+        </h3>
+        <button onclick="closeSuggestModal()" class="text-zinc-400 hover:text-white"><i class="fa-solid fa-xmark text-xl"></i></button>
+      </div>
+      <form id="suggest-form" class="space-y-3 text-sm">
+        <div>
+          <label class="block text-zinc-400 mb-1">Nombre del Canal *</label>
+          <input type="text" id="sug-name" required placeholder="Ej: Noticias 24" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-zinc-400 mb-1">País y Categoría</label>
+          <input type="text" id="sug-category" placeholder="Ej: Argentina, Noticias" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-zinc-400 mb-1">Enlace de la señal (Opcional)</label>
+          <input type="url" id="sug-url" placeholder="https://..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none">
+        </div>
+        <button type="submit" id="sug-submit-btn" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 rounded-lg transition mt-2">
+          Enviar Sugerencia
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <script type="module">
+    import { db } from './firebase-config.js';
+    import { collection, onSnapshot, addDoc, query, orderBy, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    let allChannels = [];
+    let filteredChannels = [];
+    let currentChannelId = null; // [MOD 8] ID del canal activo para ubicarlo en cualquier lista filtrada
+    let activeCountry = 'Todos';
+    let activeCategory = 'Todos';
+    let hlsInstance = null;
+    let currentVideoEl = null;
+    let currentIframeEl = null;
+    let controlsTimer = null;
+    let signalTimeout = null;
+    let volumeHudTimer = null;
+    let physicalVolumeLevel = 1; // [MOD 2] Nivel lógico para HUD de volumen físico
+
+    const isApkOrStandalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true ||
+      new URLSearchParams(window.location.search).get('app') === '1' ||
+      Boolean(window.AndroidInterface);
+
+    const isAndroidMobile = /Android/i.test(navigator.userAgent) && !/TV|BRAVIA|AFT|Shield/i.test(navigator.userAgent);
+
+    // [MOD 7] Parsea "País, Categoría 1, Categoría 2" donde el primer elemento tras coma es País y los siguientes son Categorías
+    function parseCountryAndCategories(rawCategory) {
+      if (!rawCategory) return { country: '', categories: [] };
+
+      const parts = Array.isArray(rawCategory)
+        ? rawCategory.flatMap(item => String(item).split(','))
+        : String(rawCategory).split(',');
+
+      const cleaned = parts.map(p => String(p).trim()).filter(Boolean);
+      if (cleaned.length === 0) return { country: '', categories: [] };
+
+      if (String(rawCategory).includes(',')) {
+        const country = cleaned[0];
+        const categories = [...new Set(cleaned.slice(1))];
+        return { country, categories };
+      }
+
+      return { country: '', categories: [...new Set(cleaned)] };
+    }
+
+    // [MOD 5] Muestra únicamente el mensaje amigable solicitado sin detalles técnicos
+    function showOfflineState() {
+      const overlay = document.getElementById('offline-overlay');
+      if (overlay) {
+        overlay.classList.remove('hidden');
+        overlay.classList.add('flex');
+      }
+    }
+
+    function hideOfflineState() {
+      const overlay = document.getElementById('offline-overlay');
+      if (overlay) {
+        overlay.classList.add('hidden');
+        overlay.classList.remove('flex');
+      }
+    }
+
+    // [MOD 2] Muestra el indicador central solo ante pulsación física de volumen o cambio real en el video
+    function triggerVolumeHud(level01, isMuted = false) {
+      const hud = document.getElementById('volume-hud');
+      const icon = document.getElementById('volume-hud-icon');
+      const valueEl = document.getElementById('volume-hud-value');
+      const barEl = document.getElementById('volume-hud-bar');
+      if (!hud || !icon || !valueEl || !barEl) return;
+
+      const clamped = Math.max(0, Math.min(1, Number(level01)));
+      const pct = isMuted ? 0 : Math.round(clamped * 100);
+
+      valueEl.textContent = `${pct}%`;
+      barEl.style.width = `${pct}%`;
+
+      if (pct === 0 || isMuted) {
+        icon.className = 'fa-solid fa-volume-xmark text-2xl text-rose-400';
+      } else if (pct < 50) {
+        icon.className = 'fa-solid fa-volume-low text-2xl text-indigo-400';
+      } else {
+        icon.className = 'fa-solid fa-volume-high text-2xl text-indigo-400';
+      }
+
+      hud.classList.remove('hidden');
+      hud.classList.add('flex');
+      clearTimeout(volumeHudTimer);
+      volumeHudTimer = setTimeout(() => {
+        hud.classList.add('hidden');
+        hud.classList.remove('flex');
+      }, 1400);
+    }
+
+    function configurePlatformUI() {
+      const isTouchMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || ('ontouchstart' in window && window.innerWidth < 1024);
+      const isDesktopWindows = !isTouchMobile && window.innerWidth >= 1024;
+
+      const pipBtn = document.getElementById('btn-pip-desktop');
+      if (pipBtn) {
+        pipBtn.classList.toggle('hidden', !isDesktopWindows);
+        pipBtn.classList.toggle('flex', isDesktopWindows);
+      }
+
+      const badge = document.getElementById('device-badge');
+      if (isApkOrStandalone) badge.textContent = 'APP / TV';
+      else if (isTouchMobile) badge.textContent = 'MÓVIL';
+      else if (window.innerWidth >= 1366) badge.textContent = 'PC / TV';
+      else badge.textContent = 'WEB';
+
+      syncFullscreenState();
+    }
+    configurePlatformUI();
+    window.addEventListener('resize', configurePlatformUI);
+
+    // [MOD 2 & MOD 3] Flechas cambian de canal; botones físicos de volumen muestran el HUD central
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['I','J','C'].includes(e.key.toUpperCase())) || (e.ctrlKey && e.key.toUpperCase() === 'U')) {
+        e.preventDefault();
+      }
+
+      const isVolUp = ['AudioVolumeUp', 'VolumeUp'].includes(e.key) || e.keyCode === 24;
+      const isVolDown = ['AudioVolumeDown', 'VolumeDown'].includes(e.key) || e.keyCode === 25;
+      const isVolMute = ['AudioVolumeMute', 'VolumeMute'].includes(e.key) || e.keyCode === 164;
+
+      if (isVolUp || isVolDown || isVolMute) {
+        if (currentVideoEl) {
+          if (isVolUp) {
+            currentVideoEl.muted = false;
+            currentVideoEl.volume = Math.min(1, Number((currentVideoEl.volume + 0.1).toFixed(2)));
+          } else if (isVolDown) {
+            currentVideoEl.volume = Math.max(0, Number((currentVideoEl.volume - 0.1).toFixed(2)));
+            if (currentVideoEl.volume === 0) currentVideoEl.muted = true;
+          } else if (isVolMute) {
+            currentVideoEl.muted = !currentVideoEl.muted;
+          }
+          physicalVolumeLevel = currentVideoEl.volume;
+          triggerVolumeHud(currentVideoEl.volume, currentVideoEl.muted);
+        } else {
+          if (isVolUp) physicalVolumeLevel = Math.min(1, Number((physicalVolumeLevel + 0.1).toFixed(2)));
+          else if (isVolDown) physicalVolumeLevel = Math.max(0, Number((physicalVolumeLevel - 0.1).toFixed(2)));
+          triggerVolumeHud(physicalVolumeLevel, physicalVolumeLevel === 0);
+        }
+        return;
+      }
+
+      if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+        const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+        // [MOD 3] Navegación por flechas Arriba/Abajo/Izquierda/Derecha para cambiar de canal
+        if (['ArrowUp', 'ArrowRight', 'ChannelUp', 'MediaTrackNext'].includes(e.key)) {
+          e.preventDefault();
+          nextChannel();
+        } else if (['ArrowDown', 'ArrowLeft', 'ChannelDown', 'MediaTrackPrevious'].includes(e.key)) {
+          e.preventDefault();
+          prevChannel();
+        } else if (e.key === 'MediaPlayPause' || e.key === ' ') {
+          e.preventDefault();
+          togglePlayPause();
+        } else if (e.key.toLowerCase() === 'f') {
+          e.preventDefault();
+          toggleFullscreen();
+        } else if (e.key.toLowerCase() === 'm') {
+          e.preventDefault();
+          toggleMute();
+        } else if (e.key === 'Escape' && isFs) {
+          toggleFullscreen();
+        } else {
+          showControlsTemporarily();
+        }
+      }
+    });
+
+    async function loadAds() {
+      try {
+        const adSnap = await getDoc(doc(db, "settings", "ads"));
+        if (adSnap.exists()) {
+          const data = adSnap.data();
+          if (data.topCode) injectAd('ad-top', data.topCode);
+          if (data.bottomCode) injectAd('ad-bottom', data.bottomCode);
+        }
+      } catch (err) {}
+    }
+
+    function injectAd(containerId, htmlCode) {
+      const container = document.getElementById(containerId);
+      container.innerHTML = htmlCode;
+      container.querySelectorAll("script").forEach(oldScript => {
+        const newScript = document.createElement("script");
+        Array.from(oldScript.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value));
+        newScript.appendChild(document.createTextNode(oldScript.innerHTML));
+        oldScript.parentNode.replaceChild(newScript, oldScript);
+      });
+    }
+
+    const qChannels = query(collection(db, "channels"), orderBy("order", "asc"));
+    onSnapshot(qChannels, (snapshot) => {
+      allChannels = [];
+      snapshot.forEach((doc) => {
+        const rawData = doc.data();
+        const parsed = parseCountryAndCategories(rawData.category);
+        allChannels.push({
+          id: doc.id,
+          ...rawData,
+          countryName: parsed.country,
+          categoriesList: parsed.categories
+        });
+      });
+      renderFilterDropdowns();
+      filterAndRenderChannels();
+
+      if (!currentChannelId && allChannels.length > 0) {
+        playChannel(allChannels[0].id);
+      } else if (currentChannelId) {
+        const activeCh = allChannels.find(c => c.id === currentChannelId);
+        if (activeCh) renderCurrentChannelMeta(activeCh);
+      }
+    });
+
+    // [MOD 6 & MOD 7] Pobla los menús desplegables de País y Categorías individuales
+    function renderFilterDropdowns() {
+      const countriesSet = new Set();
+      const categoriesSet = new Set();
+
+      allChannels.forEach(ch => {
+        const parsed = ch.categoriesList ? { country: ch.countryName, categories: ch.categoriesList } : parseCountryAndCategories(ch.category);
+        if (parsed.country) countriesSet.add(parsed.country);
+        parsed.categories.forEach(cat => categoriesSet.add(cat));
+      });
+
+      const countrySelect = document.getElementById('country-select');
+      if (countrySelect) {
+        const countries = Array.from(countriesSet);
+        if (activeCountry !== 'Todos' && !countries.includes(activeCountry)) activeCountry = 'Todos';
+        countrySelect.innerHTML =
+          `<option value="Todos">País: Todos</option>` +
+          countries.map(c => `<option value="${c.replace(/"/g, '&quot;')}" ${activeCountry === c ? 'selected' : ''}>${c}</option>`).join('');
+      }
+
+      const categorySelect = document.getElementById('category-select');
+      if (categorySelect) {
+        const categories = Array.from(categoriesSet);
+        if (activeCategory !== 'Todos' && !categories.includes(activeCategory)) activeCategory = 'Todos';
+        categorySelect.innerHTML =
+          `<option value="Todos">Categoría: Todas</option>` +
+          categories.map(cat => `<option value="${cat.replace(/"/g, '&quot;')}" ${activeCategory === cat ? 'selected' : ''}>${cat}</option>`).join('');
+      }
+    }
+
+    // [MOD 8] Aplica filtro y, si el canal actual no está en el filtro, reproduce el primero del filtro activo
+    function applyFilters({ autoPlayFirstIfOutside = false } = {}) {
+      filterAndRenderChannels();
+      if (autoPlayFirstIfOutside && filteredChannels.length > 0) {
+        const stillInFilter = filteredChannels.some(ch => ch.id === currentChannelId);
+        if (!stillInFilter) {
+          playChannel(filteredChannels[0].id);
+        }
+      }
+    }
+
+    window.setCountry = (country) => {
+      activeCountry = country || 'Todos';
+      applyFilters({ autoPlayFirstIfOutside: true });
+    };
+
+    window.setCategory = (cat) => {
+      activeCategory = cat || 'Todos';
+      applyFilters({ autoPlayFirstIfOutside: true });
+    };
+
+    document.getElementById('search-input').addEventListener('input', () => {
+      filterAndRenderChannels();
+    });
+
+    // [MOD 7] Renderiza debajo del player: nombre del canal, país y categorías
+    function renderCurrentChannelMeta(ch) {
+      if (!ch) return;
+      document.getElementById('current-title').textContent = ch.name || '';
+
+      const metaEl = document.getElementById('current-meta');
+      if (!metaEl) return;
+
+      const country = ch.countryName || '';
+      const cats = ch.categoriesList || [];
+      const pills = [];
+
+      if (country) {
+        pills.push(
+          `<span class="text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-0.5 rounded-md font-medium">${country}</span>`
+        );
+      }
+
+      cats.forEach(cat => {
+        pills.push(
+          `<span class="text-xs bg-zinc-800 text-zinc-200 border border-zinc-700 px-2.5 py-0.5 rounded-md">${cat}</span>`
+        );
+      });
+
+      metaEl.innerHTML = pills.join('');
+    }
+
+    // [MOD 6 & MOD 7] Filtra por texto, país y categoría; muestra categorías juntas al lado del nombre en la lista
+    function filterAndRenderChannels() {
+      const term = document.getElementById('search-input').value.toLowerCase();
+      filteredChannels = allChannels.filter(ch => {
+        const country = ch.countryName || '';
+        const cats = ch.categoriesList || [];
+        const matchesCountry = activeCountry === 'Todos' || country === activeCountry;
+        const matchesCat = activeCategory === 'Todos' || cats.includes(activeCategory);
+        const matchesSearch = (ch.name || '').toLowerCase().includes(term);
+        return matchesCountry && matchesCat && matchesSearch;
+      });
+
+      const listEl = document.getElementById('channel-list');
+      if (filteredChannels.length === 0) {
+        listEl.innerHTML = `<div class="p-8 text-center text-zinc-500 text-sm">No se encontraron canales.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filteredChannels.map((ch, idx) => {
+        const cats = ch.categoriesList || [];
+        const countryTag = ch.countryName
+          ? `<span class="text-[10px] bg-indigo-950/80 text-indigo-300 border border-indigo-700/60 px-1.5 py-0.5 rounded-md whitespace-nowrap">${ch.countryName}</span>`
+          : '';
+        const badgesHtml = cats.map(c =>
+          `<span class="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">${c}</span>`
+        ).join('');
+
+        return `
+          <div tabindex="0" onclick="playChannel('${ch.id}')" onkeydown="if(event.key==='Enter'){playChannel('${ch.id}')}" class="tv-focusable flex items-center gap-3 p-3 cursor-pointer hover:bg-zinc-800/60 transition ${ch.id === currentChannelId ? 'channel-active' : ''}">
+            <span class="text-xs font-mono text-zinc-500 w-5 text-right">${idx + 1}</span>
+            <img src="${ch.logo || 'https://via.placeholder.com/40/18181b/6366f1?text=TV'}" loading="lazy" class="w-10 h-10 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <h4 class="text-sm font-medium text-zinc-100 truncate">${ch.name}</h4>
+                ${countryTag}
+                ${badgesHtml}
+              </div>
+            </div>
+            ${ch.id === currentChannelId ? '<i class="fa-solid fa-volume-high text-indigo-400 text-xs animate-pulse"></i>' : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function startVideoPlayback(video) {
+      clearTimeout(signalTimeout);
+      hideOfflineState();
+      video.muted = false;
+      updateMuteIcon(false);
+      try {
+        await video.play();
+      } catch (err) {
+        if (isApkOrStandalone) {
+          video.muted = false;
+          updateMuteIcon(false);
+        } else {
+          video.muted = true;
+          updateMuteIcon(true);
+          try { await video.play(); } catch (e2) {}
+        }
+      }
+    }
+
+    function renderIframeStream(rawUrl, type, forceUnmuted = false) {
+      const wrapper = document.getElementById('player-wrapper');
+      wrapper.innerHTML = '';
+      currentIframeEl = null;
+      clearTimeout(signalTimeout);
+
+      const muteParam = (!forceUnmuted && !isApkOrStandalone && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) ? 1 : 0;
+      updateMuteIcon(muteParam === 1);
+
+      const embedUrl = buildEmbedUrl(rawUrl, type, muteParam);
+      if (!embedUrl) {
+        showOfflineState();
+        return;
+      }
+
+      const iframe = document.createElement('iframe');
+      iframe.src = embedUrl;
+      iframe.allow = "autoplay; fullscreen; encrypted-media; picture-in-picture; web-share";
+      iframe.allowFullscreen = true;
+      iframe.setAttribute("allowtransparency", "true");
+      iframe.referrerPolicy = "strict-origin-when-cross-origin";
+
+      iframe.onload = () => {
+        clearTimeout(signalTimeout);
+        hideOfflineState();
+      };
+      iframe.onerror = () => {
+        clearTimeout(signalTimeout);
+        showOfflineState();
+      };
+
+      wrapper.appendChild(iframe);
+      currentIframeEl = iframe;
+    }
+
+    window.playChannel = (channelId) => {
+      const ch = allChannels.find(c => c.id === channelId);
+      if (!ch) return;
+      currentChannelId = ch.id;
+
+      hideOfflineState();
+      clearTimeout(signalTimeout);
+
+      // [MOD 4 & MOD 7] Actualiza nombre superpuesto y metadatos debajo del player
+      renderCurrentChannelMeta(ch);
+      const overlayName = document.getElementById('overlay-channel-name');
+      if (overlayName) overlayName.textContent = ch.name || '';
+
+      const logoEl = document.getElementById('current-logo');
+      const overlayLogo = document.getElementById('overlay-channel-logo');
+      if (ch.logo) {
+        logoEl.src = ch.logo;
+        logoEl.classList.remove('hidden');
+        if (overlayLogo) { overlayLogo.src = ch.logo; overlayLogo.classList.remove('hidden'); }
+      } else {
+        logoEl.classList.add('hidden');
+        if (overlayLogo) overlayLogo.classList.add('hidden');
+      }
+
+      filterAndRenderChannels();
+      showControlsTemporarily();
+
+      const wrapper = document.getElementById('player-wrapper');
+      if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
+      currentVideoEl = null;
+      currentIframeEl = null;
+      wrapper.innerHTML = '';
+
+      const rawUrl = (ch.url || '').trim();
+      if (!rawUrl) {
+        showOfflineState();
+        return;
+      }
+
+      const type = detectStreamType(rawUrl, ch.type);
+
+      if (type === 'hls') {
+        if (window.location.protocol === 'https:' && /^http:\/\//i.test(rawUrl)) {
+          showOfflineState();
+          return;
+        }
+
+        const video = document.createElement('video');
+        video.controls = false;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.setAttribute('webkit-playsinline', 'true');
+        video.setAttribute('playsinline', 'true');
+        video.setAttribute('controlsList', 'nodownload noplaybackrate');
+        wrapper.appendChild(video);
+        currentVideoEl = video;
+
+        video.addEventListener('play', () => {
+          clearTimeout(signalTimeout);
+          hideOfflineState();
+          updatePlayPauseIcon(false);
+        });
+        video.addEventListener('pause', () => updatePlayPauseIcon(true));
+        video.addEventListener('volumechange', () => {
+          updateMuteIcon(video.muted || video.volume === 0);
+        });
+        video.addEventListener('error', () => {
+          clearTimeout(signalTimeout);
+          showOfflineState();
+        });
+
+        signalTimeout = setTimeout(() => {
+          if (video.readyState < 2) {
+            showOfflineState();
+          }
+        }, 12000);
+
+        if (Hls.isSupported()) {
+          hlsInstance = new Hls({
+            enableWorker: true,
+            lowLatencyMode: true,
+            backBufferLength: 30
+          });
+          hlsInstance.loadSource(rawUrl);
+          hlsInstance.attachMedia(video);
+          hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => startVideoPlayback(video));
+          hlsInstance.on(Hls.Events.ERROR, (event, data) => {
+            if (data.fatal) {
+              clearTimeout(signalTimeout);
+              showOfflineState();
+            }
+          });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = rawUrl;
+          video.addEventListener('loadedmetadata', () => startVideoPlayback(video));
+        }
+      } else {
+        renderIframeStream(rawUrl, type, false);
+      }
+    };
+
+    function detectStreamType(url, forcedType) {
+      if (forcedType && forcedType !== 'auto') return forcedType;
+      const lower = url.toLowerCase();
+      if (lower.includes('.m3u8')) return 'hls';
+      if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'youtube';
+      if (lower.includes('twitch.tv')) return 'twitch';
+      if (lower.includes('dailymotion.com') || lower.includes('dai.ly')) return 'dailymotion';
+      return 'iframe';
+    }
+
+    function appendQueryParams(url, paramsObj) {
+      try {
+        const u = new URL(url);
+        Object.entries(paramsObj).forEach(([k, v]) => {
+          if (!u.searchParams.has(k)) u.searchParams.set(k, v);
+        });
+        return u.toString();
+      } catch (e) {
+        const sep = url.includes('?') ? '&' : '?';
+        const qs = Object.entries(paramsObj).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+        return `${url}${sep}${qs}`;
+      }
+    }
+
+    function buildEmbedUrl(url, type, startMuted = 0) {
+      const host = window.location.hostname || 'localhost';
+
+      if (type === 'youtube') {
+        let id = '';
+        if (url.includes('v=')) id = url.split('v=')[1].split('&')[0];
+        else if (url.includes('youtu.be/')) id = url.split('youtu.be/')[1].split('?')[0];
+        else if (url.includes('/live/')) id = url.split('/live/')[1].split('?')[0];
+        else if (url.includes('/embed/')) id = url.split('/embed/')[1].split('?')[0];
+
+        if (id && id !== 'live' && !id.startsWith('@')) {
+          return `https://www.youtube.com/embed/${id}?autoplay=1&mute=${startMuted}&playsinline=1&rel=0&modestbranding=1`;
+        }
+
+        const channelMatch = url.match(/youtube\.com\/(channel\/[^/?#]+|@[^/?#]+)/i);
+        if (channelMatch && channelMatch[1]) {
+          const handleOrChannel = channelMatch[1];
+          if (handleOrChannel.startsWith('channel/UC')) {
+            const ucId = handleOrChannel.replace('channel/', '');
+            return `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(ucId)}&autoplay=1&mute=${startMuted}&playsinline=1&rel=0&modestbranding=1`;
+          }
+          return '';
+        }
+
+        return '';
+      }
+
+      if (type === 'twitch') {
+        const clean = url.replace(/^https?:\/\/(www\.|m\.)?twitch\.tv\//i, '').split('/')[0].split('?')[0];
+        if (!clean) return '';
+        const parents = [...new Set([host, 'localhost', '127.0.0.1'])].map(p => `parent=${encodeURIComponent(p)}`).join('&');
+        return `https://player.twitch.tv/?channel=${encodeURIComponent(clean)}&${parents}&autoplay=true&muted=${startMuted === 1 ? 'true' : 'false'}&playsinline=true`;
+      }
+
+      if (type === 'dailymotion') {
+        let id = '';
+        if (url.includes('/video/')) id = url.split('/video/')[1].split('?')[0].split('_')[0];
+        else if (url.includes('dai.ly/')) id = url.split('dai.ly/')[1].split('?')[0];
+        if (!id) return '';
+        return `https://geo.dailymotion.com/player.html?video=${encodeURIComponent(id)}&autoplay=1&mute=${startMuted}`;
+      }
+
+      return appendQueryParams(url, {
+        autoplay: '1',
+        muted: startMuted === 1 ? '1' : '0'
+      });
+    }
+
+    function updatePlayPauseIcon(isPaused) {
+      const icon = document.getElementById('icon-play-pause');
+      icon.className = isPaused ? 'fa-solid fa-play text-xs sm:text-sm' : 'fa-solid fa-pause text-xs sm:text-sm';
+    }
+
+    function updateMuteIcon(isMuted) {
+      const icon = document.getElementById('icon-mute');
+      const visBtn = document.getElementById('btn-audio-visible');
+      icon.className = isMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high';
+
+      const showBtn = Boolean(isMuted && !isApkOrStandalone);
+      if (visBtn) {
+        visBtn.classList.toggle('hidden', !showBtn);
+        visBtn.classList.toggle('flex', showBtn);
+      }
+    }
+
+    window.togglePlayPause = () => {
+      if (currentVideoEl) {
+        if (currentVideoEl.paused) currentVideoEl.play().catch(() => {});
+        else currentVideoEl.pause();
+      } else if (currentChannelId) {
+        const ch = allChannels.find(c => c.id === currentChannelId);
+        if (!ch) return;
+        const cleanUrl = (ch.url || '').trim();
+        const type = detectStreamType(cleanUrl, ch.type);
+        renderIframeStream(cleanUrl, type, true);
+      }
+      showControlsTemporarily();
+    };
+
+    window.toggleMute = () => {
+      if (currentVideoEl) {
+        currentVideoEl.muted = !currentVideoEl.muted;
+        if (!currentVideoEl.muted && currentVideoEl.paused) {
+          currentVideoEl.play().catch(() => {});
+        }
+        updateMuteIcon(currentVideoEl.muted);
+      } else if (currentChannelId) {
+        const ch = allChannels.find(c => c.id === currentChannelId);
+        if (!ch) return;
+        const cleanUrl = (ch.url || '').trim();
+        const type = detectStreamType(cleanUrl, ch.type);
+        updateMuteIcon(false);
+        renderIframeStream(cleanUrl, type, true);
+      }
+      showControlsTemporarily();
+    };
+
+    window.togglePiP = async () => {
+      try {
+        if (!currentVideoEl) return;
+        if (document.pictureInPictureElement) {
+          await document.exitPictureInPicture();
+        } else if (document.pictureInPictureEnabled && currentVideoEl.requestPictureInPicture) {
+          await currentVideoEl.requestPictureInPicture();
+        }
+      } catch (err) {}
+    };
+
+    window.toggleFullscreen = async () => {
+      const shell = document.getElementById('player-shell');
+      const isFs = document.fullscreenElement || document.webkitFullscreenElement;
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+      if (!isFs) {
+        try {
+          if (shell.requestFullscreen) await shell.requestFullscreen();
+          else if (shell.webkitRequestFullscreen) await shell.webkitRequestFullscreen();
+
+          if (isMobile && screen.orientation && screen.orientation.lock) {
+            await screen.orientation.lock('landscape').catch(() => {});
+          }
+          showControlsTemporarily();
+        } catch (err) {}
+      } else {
+        try {
+          if (screen.orientation && screen.orientation.unlock) {
+            screen.orientation.unlock();
+          }
+          if (document.exitFullscreen) await document.exitFullscreen();
+          else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+        } catch (err) {}
+      }
+    };
+
+    // [MOD 1] En Android móvil, al mostrar el control para minimizar solo muestra el icono/flecha sin texto
+    function syncFullscreenState() {
+      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      const icon = document.getElementById('icon-fs');
+      const label = document.getElementById('label-fs');
+      if (icon) {
+        if (isFs && isAndroidMobile) {
+          icon.className = 'fa-solid fa-down-left-and-up-right-to-center';
+        } else {
+          icon.className = isFs ? 'fa-solid fa-compress' : 'fa-solid fa-expand';
+        }
+      }
+      if (label) {
+        if (isFs && isAndroidMobile) {
+          label.classList.add('hidden');
+        } else {
+          label.textContent = isFs ? 'Minimizar' : 'Completa';
+          label.classList.toggle('hidden', isAndroidMobile);
+        }
+      }
+      if (!isFs && screen.orientation && screen.orientation.unlock) {
+        screen.orientation.unlock();
+      }
+      showControlsTemporarily();
+    }
+
+    document.addEventListener('fullscreenchange', syncFullscreenState);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenState);
+
+    function showControlsTemporarily() {
+      const layer = document.getElementById('custom-controls-layer');
+      layer.classList.remove('controls-hidden');
+      clearTimeout(controlsTimer);
+      controlsTimer = setTimeout(() => {
+        layer.classList.add('controls-hidden');
+      }, 3500);
+    }
+
+    window.handlePlayerTap = () => {
+      const layer = document.getElementById('custom-controls-layer');
+      if (layer.classList.contains('controls-hidden')) {
+        showControlsTemporarily();
+      } else {
+        layer.classList.add('controls-hidden');
+      }
+    };
+
+    const playerShell = document.getElementById('player-shell');
+    playerShell.addEventListener('mousemove', showControlsTemporarily);
+    playerShell.addEventListener('touchstart', showControlsTemporarily, { passive: true });
+    showControlsTemporarily();
+
+    // [MOD 8] Cambia de canal dentro de la lista filtrada activa (país / categoría / búsqueda)
+    function getNavigationPool() {
+      return filteredChannels.length > 0 ? filteredChannels : allChannels;
+    }
+
+    window.nextChannel = () => {
+      const pool = getNavigationPool();
+      if (!pool.length) return;
+      const idx = pool.findIndex(c => c.id === currentChannelId);
+      const nextIdx = idx === -1 ? 0 : (idx + 1) % pool.length;
+      playChannel(pool[nextIdx].id);
+    };
+
+    window.prevChannel = () => {
+      const pool = getNavigationPool();
+      if (!pool.length) return;
+      const idx = pool.findIndex(c => c.id === currentChannelId);
+      const prevIdx = idx === -1 ? pool.length - 1 : (idx - 1 + pool.length) % pool.length;
+      playChannel(pool[prevIdx].id);
+    };
+
+    window.reloadChannel = () => {
+      if (currentChannelId) playChannel(currentChannelId);
+    };
+
+    window.openSuggestModal = () => {
+      document.getElementById('suggest-modal').classList.replace('hidden', 'flex');
+    };
+    window.closeSuggestModal = () => {
+      document.getElementById('suggest-modal').classList.replace('flex', 'hidden');
+    };
+
+    document.getElementById('suggest-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('sug-submit-btn');
+      btn.disabled = true;
+      btn.textContent = "Enviando...";
+
+      try {
+        await addDoc(collection(db, "suggestions"), {
+          name: document.getElementById('sug-name').value.trim(),
+          category: document.getElementById('sug-category').value.trim() || 'General',
+          url: document.getElementById('sug-url').value.trim(),
+          createdAt: new Date().toISOString()
+        });
+        alert("¡Gracias! Tu sugerencia fue enviada al administrador.");
+        document.getElementById('suggest-form').reset();
+        closeSuggestModal();
+      } catch (err) {
+        alert("Error al enviar sugerencia.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Enviar Sugerencia";
+      }
+    });
+
+    loadAds();
+  </script>
+</body>
+</html>
