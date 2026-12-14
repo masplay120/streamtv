@@ -305,7 +305,7 @@
 
     let allChannels = [];
     let filteredChannels = [];
-    let currentChannelId = null; // [MOD 8] ID del canal activo para ubicarlo en cualquier lista filtrada
+    let currentChannelId = null;
     let activeCountry = 'Todos';
     let activeCategory = 'Todos';
     let hlsInstance = null;
@@ -314,7 +314,7 @@
     let controlsTimer = null;
     let signalTimeout = null;
     let volumeHudTimer = null;
-    let physicalVolumeLevel = 1; // [MOD 2] Nivel lógico para HUD de volumen físico
+    let physicalVolumeLevel = 1;
 
     const isApkOrStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
@@ -324,27 +324,21 @@
 
     const isAndroidMobile = /Android/i.test(navigator.userAgent) && !/TV|BRAVIA|AFT|Shield/i.test(navigator.userAgent);
 
-    // [MOD 7] Parsea "País, Categoría 1, Categoría 2" donde el primer elemento tras coma es País y los siguientes son Categorías
     function parseCountryAndCategories(rawCategory) {
       if (!rawCategory) return { country: '', categories: [] };
-
       const parts = Array.isArray(rawCategory)
         ? rawCategory.flatMap(item => String(item).split(','))
         : String(rawCategory).split(',');
-
       const cleaned = parts.map(p => String(p).trim()).filter(Boolean);
       if (cleaned.length === 0) return { country: '', categories: [] };
-
       if (String(rawCategory).includes(',')) {
         const country = cleaned[0];
         const categories = [...new Set(cleaned.slice(1))];
         return { country, categories };
       }
-
       return { country: '', categories: [...new Set(cleaned)] };
     }
 
-    // [MOD 5] Muestra únicamente el mensaje amigable solicitado sin detalles técnicos
     function showOfflineState() {
       const overlay = document.getElementById('offline-overlay');
       if (overlay) {
@@ -361,7 +355,6 @@
       }
     }
 
-    // [MOD 2] Muestra el indicador central solo ante pulsación física de volumen o cambio real en el video
     function triggerVolumeHud(level01, isMuted = false) {
       const hud = document.getElementById('volume-hud');
       const icon = document.getElementById('volume-hud-icon');
@@ -413,7 +406,6 @@
     configurePlatformUI();
     window.addEventListener('resize', configurePlatformUI);
 
-    // [MOD 2 & MOD 3] Flechas cambian de canal; botones físicos de volumen muestran el HUD central
     document.addEventListener('keydown', (e) => {
       if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['I','J','C'].includes(e.key.toUpperCase())) || (e.ctrlKey && e.key.toUpperCase() === 'U')) {
         e.preventDefault();
@@ -447,7 +439,6 @@
       if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
         const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
 
-        // [MOD 3] Navegación por flechas Arriba/Abajo/Izquierda/Derecha para cambiar de canal
         if (['ArrowUp', 'ArrowRight', 'ChannelUp', 'MediaTrackNext'].includes(e.key)) {
           e.preventDefault();
           nextChannel();
@@ -517,7 +508,6 @@
       }
     });
 
-    // [MOD 6 & MOD 7] Pobla los menús desplegables de País y Categorías individuales
     function renderFilterDropdowns() {
       const countriesSet = new Set();
       const categoriesSet = new Set();
@@ -547,7 +537,6 @@
       }
     }
 
-    // [MOD 8] Aplica filtro y, si el canal actual no está en el filtro, reproduce el primero del filtro activo
     function applyFilters({ autoPlayFirstIfOutside = false } = {}) {
       filterAndRenderChannels();
       if (autoPlayFirstIfOutside && filteredChannels.length > 0) {
@@ -572,7 +561,6 @@
       filterAndRenderChannels();
     });
 
-    // [MOD 7] Renderiza debajo del player: nombre del canal, país y categorías
     function renderCurrentChannelMeta(ch) {
       if (!ch) return;
       document.getElementById('current-title').textContent = ch.name || '';
@@ -599,7 +587,6 @@
       metaEl.innerHTML = pills.join('');
     }
 
-    // [MOD 6 & MOD 7] Filtra por texto, país y categoría; muestra categorías juntas al lado del nombre en la lista
     function filterAndRenderChannels() {
       const term = document.getElementById('search-input').value.toLowerCase();
       filteredChannels = allChannels.filter(ch => {
@@ -697,7 +684,10 @@
       currentIframeEl = iframe;
     }
 
-    window.playChannel = (channelId) => {
+    // ==========================================
+    // FUNCIÓN PRINCIPAL DE REPRODUCCIÓN (MODIFICADA DE FORMA SEGURA)
+    // ==========================================
+    window.playChannel = async (channelId) => {
       const ch = allChannels.find(c => c.id === channelId);
       if (!ch) return;
       currentChannelId = ch.id;
@@ -705,7 +695,6 @@
       hideOfflineState();
       clearTimeout(signalTimeout);
 
-      // [MOD 4 & MOD 7] Actualiza nombre superpuesto y metadatos debajo del player
       renderCurrentChannelMeta(ch);
       const overlayName = document.getElementById('overlay-channel-name');
       if (overlayName) overlayName.textContent = ch.name || '';
@@ -730,13 +719,53 @@
       currentIframeEl = null;
       wrapper.innerHTML = '';
 
-      const rawUrl = (ch.url || '').trim();
+      let rawUrl = (ch.url || '').trim();
       if (!rawUrl) {
         showOfflineState();
         return;
       }
 
-      const type = detectStreamType(rawUrl, ch.type);
+      let type = detectStreamType(rawUrl, ch.type);
+
+      // --- INTERCEPTOR DAILYMOTION ---
+      if (type === 'dailymotion') {
+        let videoId = '';
+        if (rawUrl.includes('/video/')) videoId = rawUrl.split('/video/')[1].split('?')[0].split('_')[0];
+        else if (rawUrl.includes('dai.ly/')) videoId = rawUrl.split('dai.ly/')[1].split('?')[0];
+
+        if (videoId) {
+          wrapper.innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 gap-3 bg-black"><i class="fa-solid fa-circle-notch fa-spin text-3xl text-indigo-500"></i><span class="text-sm">Procesando señal de Dailymotion...</span></div>`;
+          
+          try {
+            const metaUrl = `https://www.dailymotion.com/player/metadata/video/${videoId}`;
+            let response = await fetch(metaUrl, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' } });
+            
+            if (!response.ok || response.headers.get('content-type')?.includes('text/html')) {
+              response = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(metaUrl)}`);
+            }
+            
+            if (response.ok) {
+              const data = await response.json();
+              if (data?.qualities?.auto?.length > 0) {
+                rawUrl = data.qualities.auto[0].url; // Reemplazamos con la URL m3u8 real
+                type = 'hls'; // ¡Forzamos el tipo a HLS para usar tu reproductor nativo!
+              }
+            }
+          } catch (e) {
+            console.warn("Fallo en extracción Dailymotion, usando fallback iframe", e);
+          }
+
+          // Si después del intento sigue siendo 'dailymotion' (falló la extracción), usamos el iframe original como respaldo
+          if (type === 'dailymotion') {
+            renderIframeStream(ch.url, 'dailymotion', false);
+            return;
+          }
+        } else {
+          renderIframeStream(ch.url, 'dailymotion', false);
+          return;
+        }
+      }
+      // --- FIN INTERCEPTOR ---
 
       if (type === 'hls') {
         if (window.location.protocol === 'https:' && /^http:\/\//i.test(rawUrl)) {
@@ -956,7 +985,6 @@
       }
     };
 
-    // [MOD 1] En Android móvil, al mostrar el control para minimizar solo muestra el icono/flecha sin texto
     function syncFullscreenState() {
       const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
       const icon = document.getElementById('icon-fs');
@@ -1008,7 +1036,6 @@
     playerShell.addEventListener('touchstart', showControlsTemporarily, { passive: true });
     showControlsTemporarily();
 
-    // [MOD 8] Cambia de canal dentro de la lista filtrada activa (país / categoría / búsqueda)
     function getNavigationPool() {
       return filteredChannels.length > 0 ? filteredChannels : allChannels;
     }
