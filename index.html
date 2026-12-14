@@ -12,6 +12,9 @@
   <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.9/shaka-player.compiled.min.js"></script>
   
+  <!-- API de YouTube para control programático (sin saltar a la app) -->
+  <script src="https://www.youtube.com/iframe_api"></script>
+  
   <!-- Iconos -->
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
   
@@ -42,7 +45,8 @@
       overflow: hidden;
     }
     .aspect-video-container video,
-    .aspect-video-container iframe {
+    .aspect-video-container iframe,
+    .aspect-video-container #yt-player-container {
       position: absolute;
       inset: 0;
       width: 100%;
@@ -77,7 +81,9 @@
     #player-shell:fullscreen video,
     #player-shell:-webkit-full-screen video,
     #player-shell:fullscreen iframe,
-    #player-shell:-webkit-full-screen iframe {
+    #player-shell:-webkit-full-screen iframe,
+    #player-shell:fullscreen #yt-player-container,
+    #player-shell:-webkit-full-screen #yt-player-container {
       width: 100% !important;
       height: 100% !important;
       object-fit: contain;
@@ -325,6 +331,7 @@
     let playSessionToken = 0;
     let hlsInstance = null;
     let shakaInstance = null;
+    let ytPlayerInstance = null; // Instancia del reproductor de YouTube
     let currentVideoEl = null;
     let currentIframeEl = null;
     let controlsTimer = null;
@@ -417,6 +424,13 @@
 
     function destroyActiveMedia(keepPiPIntent = false) {
       clearPlaybackTimers();
+      
+      // Limpiar YouTube
+      if (ytPlayerInstance) {
+        try { ytPlayerInstance.destroy(); } catch (e) {}
+        ytPlayerInstance = null;
+      }
+
       if (hlsInstance) {
         try { hlsInstance.stopLoad(); hlsInstance.detachMedia(); hlsInstance.destroy(); } catch (e) {}
         hlsInstance = null;
@@ -845,6 +859,17 @@
       else { video.addEventListener('loadedmetadata', requestNow, { once: true }); pipRetryTimer = setTimeout(() => { wasInPiP = false; }, 4500); }
     }
 
+    // Función para asegurar que la API de YouTube esté lista
+    function ensureYouTubeAPI(callback) {
+      if (typeof YT !== 'undefined' && YT.Player) {
+        callback();
+      } else {
+        window.onYouTubeIframeAPIReady = () => {
+          callback();
+        };
+      }
+    }
+
     // ==========================================
     // FUNCIÓN PRINCIPAL DE REPRODUCCIÓN PROFESIONAL
     // ==========================================
@@ -934,8 +959,76 @@
           return;
         }
       }
-      // --- FIN INTERCEPTOR ---
 
+      // --- REPRODUCTOR NATIVO DE YOUTUBE (API) ---
+      if (type === 'youtube') {
+        showLoadingState('Cargando YouTube...');
+        
+        let videoId = '';
+        if (rawUrl.includes('v=')) videoId = rawUrl.split('v=')[1].split('&')[0];
+        else if (rawUrl.includes('youtu.be/')) videoId = rawUrl.split('youtu.be/')[1].split('?')[0];
+        else if (rawUrl.includes('/live/')) videoId = rawUrl.split('/live/')[1].split('?')[0];
+        else if (rawUrl.includes('/embed/')) videoId = rawUrl.split('/embed/')[1].split('?')[0];
+
+        if (!videoId) {
+          showOfflineState();
+          return;
+        }
+
+        const wrapper = document.getElementById('player-wrapper');
+        const ytDiv = document.createElement('div');
+        ytDiv.id = 'yt-player-container';
+        ytDiv.style.width = '100%';
+        ytDiv.style.height = '100%';
+        wrapper.appendChild(ytDiv);
+
+        ensureYouTubeAPI(() => {
+          if (sessionToken !== playSessionToken) return;
+
+          ytPlayerInstance = new YT.Player('yt-player-container', {
+            videoId: videoId,
+            playerVars: {
+              autoplay: 1,
+              controls: 0,          // Oculta controles de YouTube para usar los tuyos
+              modestbranding: 1,    // Minimiza el logo de YouTube
+              rel: 0,               // No muestra videos relacionados al final
+              playsinline: 1,       // ¡CLAVE PARA MÓVIL/APK! Evita que se abra en app externa
+              iv_load_policy: 3,    // Oculta anotaciones
+              disablekb: 1,         // Deshabilita controles de teclado de YouTube
+              origin: window.location.origin
+            },
+            events: {
+              'onReady': (event) => {
+                if (sessionToken !== playSessionToken) return;
+                hideLoadingState();
+                event.target.playVideo();
+                updateMuteIcon(event.target.isMuted());
+              },
+              'onStateChange': (event) => {
+                if (sessionToken !== playSessionToken) return;
+                if (event.data === YT.PlayerState.PLAYING) {
+                  hideLoadingState();
+                  hideOfflineState();
+                  updatePlayPauseIcon(false);
+                } else if (event.data === YT.PlayerState.PAUSED) {
+                  updatePlayPauseIcon(true);
+                } else if (event.data === YT.PlayerState.BUFFERING) {
+                  showLoadingState('Cargando búfer...');
+                } else if (event.data === YT.PlayerState.ENDED) {
+                  showOfflineState();
+                }
+              },
+              'onError': () => {
+                if (sessionToken !== playSessionToken) return;
+                showOfflineState();
+              }
+            }
+          });
+        });
+        return;
+      }
+
+      // --- HLS y DASH ---
       if (type === 'hls' || type === 'dash') {
         if (window.location.protocol === 'https:' && /^http:\/\//i.test(rawUrl)) {
           showOfflineState();
@@ -998,7 +1091,6 @@
             });
           }
         } else if (type === 'dash') {
-          // Soporte profesional para DASH (.mpd) usando Shaka Player
           shaka.polyfill.installAll();
           if (shaka.Player.isBrowserSupported()) {
             shakaInstance = new shaka.Player(video);
@@ -1012,7 +1104,6 @@
             
             shakaInstance.addEventListener('error', (event) => {
               if (sessionToken !== playSessionToken) return;
-              console.error('Shaka Player Error', event.detail);
               attemptAutoRecovery(ch.id, sessionToken, 'dash_fatal');
             });
 
@@ -1023,11 +1114,9 @@
               await tryRestorePiPOnVideo(video, sessionToken);
             } catch (e) {
               if (sessionToken !== playSessionToken) return;
-              console.error('Failed to load DASH stream', e);
               showOfflineState();
             }
           } else {
-            console.error('Shaka Player no soportado en este navegador');
             showOfflineState();
           }
         }
@@ -1061,24 +1150,6 @@
 
     function buildEmbedUrl(url, type, startMuted = 0) {
       const host = window.location.hostname || 'localhost';
-      if (type === 'youtube') {
-        let id = '';
-        if (url.includes('v=')) id = url.split('v=')[1].split('&')[0];
-        else if (url.includes('youtu.be/')) id = url.split('youtu.be/')[1].split('?')[0];
-        else if (url.includes('/live/')) id = url.split('/live/')[1].split('?')[0];
-        else if (url.includes('/embed/')) id = url.split('/embed/')[1].split('?')[0];
-
-        if (id && id !== 'live' && !id.startsWith('@')) return `https://www.youtube.com/embed/${id}?autoplay=1&mute=${startMuted}&playsinline=1&rel=0&modestbranding=1`;
-        const channelMatch = url.match(/youtube\.com\/(channel\/[^/?#]+|@[^/?#]+)/i);
-        if (channelMatch && channelMatch[1]) {
-          const handleOrChannel = channelMatch[1];
-          if (handleOrChannel.startsWith('channel/UC')) {
-            const ucId = handleOrChannel.replace('channel/', '');
-            return `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(ucId)}&autoplay=1&mute=${startMuted}&playsinline=1&rel=0&modestbranding=1`;
-          }
-        }
-        return '';
-      }
       if (type === 'twitch') {
         const clean = url.replace(/^https?:\/\/(www\.|m\.)?twitch\.tv\//i, '').split('/')[0].split('?')[0];
         if (!clean) return '';
@@ -1112,6 +1183,14 @@
       if (currentVideoEl) {
         if (currentVideoEl.paused) { manualPaused = false; currentVideoEl.play().catch(() => {}); } 
         else { manualPaused = true; clearPlaybackTimers(); hideLoadingState(); currentVideoEl.pause(); }
+      } else if (ytPlayerInstance && typeof ytPlayerInstance.getPlayerState === 'function') {
+        if (ytPlayerInstance.getPlayerState() === 1) { // 1 = Playing
+          manualPaused = true;
+          ytPlayerInstance.pauseVideo();
+        } else {
+          manualPaused = false;
+          ytPlayerInstance.playVideo();
+        }
       } else if (currentChannelId) {
         const ch = allChannels.find(c => c.id === currentChannelId);
         if (!ch) return;
@@ -1125,6 +1204,14 @@
         currentVideoEl.muted = !currentVideoEl.muted;
         if (!currentVideoEl.muted && currentVideoEl.paused) { manualPaused = false; currentVideoEl.play().catch(() => {}); }
         updateMuteIcon(currentVideoEl.muted);
+      } else if (ytPlayerInstance && typeof ytPlayerInstance.isMuted === 'function') {
+        if (ytPlayerInstance.isMuted()) {
+          ytPlayerInstance.unMute();
+          updateMuteIcon(false);
+        } else {
+          ytPlayerInstance.mute();
+          updateMuteIcon(true);
+        }
       } else if (currentChannelId) {
         const ch = allChannels.find(c => c.id === currentChannelId);
         if (!ch) return;
