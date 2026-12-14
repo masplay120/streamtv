@@ -97,7 +97,8 @@
     }
 
     .signal-lost-bg {
-      background: radial-gradient(circle at center, rgba(39, 39, 42, 0.94) 0%, rgba(9, 9, 11, 0.99) 100%);
+      background: radial-gradient(circle at center, rgba(24, 24, 27, 0.94) 0%, rgba(9, 9, 11, 0.98) 100%);
+      backdrop-filter: blur(6px);
     }
 
     @media (min-width: 1536px) {
@@ -146,11 +147,24 @@
           </div>
         </div>
 
-        <!-- [MOD 5] Pantalla de error amigable sin botones de reintentar/siguiente ni mensajes técnicos -->
+        <!-- [MOD 9] Indicador de carga discreto al iniciar, cambiar de canal o reconectar -->
+        <div id="loading-overlay" class="hidden pointer-events-none absolute inset-0 z-20 bg-black/55 backdrop-blur-[2px] flex-col items-center justify-center text-center p-4 transition-opacity">
+          <div class="bg-zinc-950/90 border border-white/10 px-4 py-3 rounded-xl shadow-xl flex items-center gap-3">
+            <i class="fa-solid fa-circle-notch fa-spin text-lg text-indigo-400"></i>
+            <span id="loading-overlay-text" class="text-xs sm:text-sm font-medium text-zinc-100">Cargando señal...</span>
+          </div>
+        </div>
+
+        <!-- [MOD 9] Aviso rediseñado y limpio de falta de señal sin mensajes técnicos -->
         <div id="offline-overlay" class="hidden absolute inset-0 z-20 signal-lost-bg flex-col items-center justify-center text-center p-6">
-          <p class="text-sm sm:text-lg font-semibold text-zinc-100">
-            Temporalmente sin señal. Cambia al siguiente canal.
-          </p>
+          <div class="max-w-sm bg-zinc-950/90 border border-white/10 rounded-2xl px-5 py-5 shadow-2xl flex flex-col items-center gap-2.5">
+            <div class="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-300">
+              <i class="fa-solid fa-tower-broadcast text-base text-indigo-400"></i>
+            </div>
+            <p class="text-sm sm:text-base font-semibold text-zinc-100">
+              Temporalmente sin señal. Cambia al siguiente canal.
+            </p>
+          </div>
         </div>
 
         <!-- [MOD 2] Overlay central temporal para botones físicos de volumen -->
@@ -178,7 +192,7 @@
           <!-- Barra inferior de controles -->
           <div class="flex items-center justify-between gap-2" onclick="event.stopPropagation()">
 
-            <!-- Izquierda: Play/Pausa + Mute/Activar Audio (sin barra de volumen nativa) -->
+            <!-- Izquierda: Play/Pausa + Mute/Activar Audio -->
             <div class="flex items-center gap-1.5 flex-wrap">
               <button id="btn-play-pause" onclick="togglePlayPause()" title="Play / Pausa" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shadow-lg active:scale-95">
                 <i id="icon-play-pause" class="fa-solid fa-pause text-xs sm:text-sm"></i>
@@ -211,7 +225,7 @@
               </button>
             </div>
 
-            <!-- [MOD 1] Derecha: PiP solo icono, sin Chromecast, y minimizar solo icono en Android móvil -->
+            <!-- Derecha: PiP y Pantalla Completa -->
             <div class="flex items-center gap-1.5">
               <button id="btn-pip-desktop" onclick="togglePiP()" title="Imagen en Imagen" aria-label="Imagen en Imagen" class="hidden w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-900/90 hover:bg-zinc-800 text-white border border-white/10 items-center justify-center text-xs sm:text-sm active:scale-95">
                 <i class="fa-regular fa-clone"></i>
@@ -227,7 +241,7 @@
         </div>
       </div>
 
-      <!-- [MOD 4 & MOD 7] Debajo del player: nombre del canal, país y categorías -->
+      <!-- Debajo del player: nombre del canal, país y categorías -->
       <div class="bg-zinc-900/85 border border-zinc-800 rounded-xl p-3 sm:p-4 flex items-center gap-3">
         <img id="current-logo" src="" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0 hidden">
         <div class="min-w-0 flex-1 space-y-1.5">
@@ -248,7 +262,6 @@
           <input type="text" id="search-input" placeholder="Buscar canal..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-9 pr-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition">
         </div>
 
-        <!-- [MOD 6 & MOD 7] Menús desplegables de País y Categoría -->
         <div class="grid grid-cols-2 gap-2 text-xs">
           <div>
             <label for="country-select" class="sr-only">País</label>
@@ -308,21 +321,77 @@
     let currentChannelId = null;
     let activeCountry = 'Todos';
     let activeCategory = 'Todos';
+
+    // [MOD 9] Gestión de sesión de reproducción, reconexión acotada y estado PiP
+    let playSessionToken = 0;
     let hlsInstance = null;
     let currentVideoEl = null;
     let currentIframeEl = null;
     let controlsTimer = null;
     let signalTimeout = null;
+    let stallWatchdogTimer = null;
+    let reconnectTimer = null;
     let volumeHudTimer = null;
     let physicalVolumeLevel = 1;
+    let reconnectAttempts = 0;
+    let manualPaused = false;
+    let wasInPiP = false;
+    let pipRetryTimer = null;
 
-    const isApkOrStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      window.navigator.standalone === true ||
-      new URLSearchParams(window.location.search).get('app') === '1' ||
-      Boolean(window.AndroidInterface);
+    const MAX_RECONNECT_ATTEMPTS = 3;
 
-    const isAndroidMobile = /Android/i.test(navigator.userAgent) && !/TV|BRAVIA|AFT|Shield/i.test(navigator.userAgent);
+    // [MOD 9] Detección fiable de entorno APK / Android / Android TV / WebView
+    const ua = navigator.userAgent || '';
+    const isAndroid = /Android/i.test(ua);
+    const isAndroidTV = /Android/i.test(ua) && /TV|BRAVIA|AFT|Shield|MiTV|GoogleTV|aft/i.test(ua);
+    const isAndroidMobile = isAndroid && !isAndroidTV;
+
+    function detectApkEnvironment() {
+      const hasBridge =
+        Boolean(window.AndroidInterface) ||
+        Boolean(window.NativePlayer) ||
+        Boolean(window.StreamTVNative) ||
+        Boolean(window.webkit?.messageHandlers?.android);
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const isAppQuery = urlParams.get('app') === '1' || urlParams.get('apk') === '1';
+      const isStandaloneDisplay =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: fullscreen)').matches ||
+        window.navigator.standalone === true;
+
+      const isAndroidWebView = isAndroid && (/wv\)/i.test(ua) || /; wv\b/i.test(ua));
+      const isReferrerAndroidApp = typeof document.referrer === 'string' && document.referrer.startsWith('android-app://');
+
+      return Boolean(hasBridge || isAppQuery || isStandaloneDisplay || isAndroidWebView || isReferrerAndroidApp);
+    }
+
+    const isApkOrStandalone = detectApkEnvironment();
+
+    // Hook opcional para puente nativo Android (si el APK expone un reproductor nativo como ExoPlayer/Media3)
+    function tryNativeAndroidPlayback(channel, isReconnect = false) {
+      const bridge = window.AndroidInterface || window.NativePlayer || window.StreamTVNative;
+      if (!bridge) return false;
+
+      try {
+        if (typeof bridge.playChannel === 'function') {
+          bridge.playChannel(JSON.stringify({
+            id: channel.id,
+            name: channel.name || '',
+            url: channel.url || '',
+            type: channel.type || 'auto',
+            logo: channel.logo || '',
+            isReconnect
+          }));
+          return true;
+        }
+        if (typeof bridge.playStream === 'function' && channel.url) {
+          bridge.playStream(channel.url, channel.name || '');
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
 
     function parseCountryAndCategories(rawCategory) {
       if (!rawCategory) return { country: '', categories: [] };
@@ -339,7 +408,27 @@
       return { country: '', categories: [...new Set(cleaned)] };
     }
 
+    // [MOD 9] Estados visuales limpios: loading, offline y reproducción activa
+    function showLoadingState(message = 'Cargando señal...') {
+      const overlay = document.getElementById('loading-overlay');
+      const textEl = document.getElementById('loading-overlay-text');
+      if (textEl) textEl.textContent = message;
+      if (overlay) {
+        overlay.classList.remove('hidden');
+        overlay.classList.add('flex');
+      }
+    }
+
+    function hideLoadingState() {
+      const overlay = document.getElementById('loading-overlay');
+      if (overlay) {
+        overlay.classList.add('hidden');
+        overlay.classList.remove('flex');
+      }
+    }
+
     function showOfflineState() {
+      hideLoadingState();
       const overlay = document.getElementById('offline-overlay');
       if (overlay) {
         overlay.classList.remove('hidden');
@@ -353,6 +442,45 @@
         overlay.classList.add('hidden');
         overlay.classList.remove('flex');
       }
+    }
+
+    function clearPlaybackTimers() {
+      clearTimeout(signalTimeout);
+      clearTimeout(stallWatchdogTimer);
+      clearTimeout(reconnectTimer);
+      clearTimeout(pipRetryTimer);
+      signalTimeout = null;
+      stallWatchdogTimer = null;
+      reconnectTimer = null;
+      pipRetryTimer = null;
+    }
+
+    // Limpieza total del reproductor anterior para evitar imágenes congeladas o audio residual
+    function destroyActiveMedia(keepPiPIntent = false) {
+      clearPlaybackTimers();
+      if (hlsInstance) {
+        try { hlsInstance.stopLoad(); } catch (e) {}
+        try { hlsInstance.detachMedia(); } catch (e) {}
+        try { hlsInstance.destroy(); } catch (e) {}
+        hlsInstance = null;
+      }
+      if (currentVideoEl) {
+        try { currentVideoEl.pause(); } catch (e) {}
+        try {
+          currentVideoEl.removeAttribute('src');
+          currentVideoEl.load();
+        } catch (e) {}
+        if (!keepPiPIntent && document.pictureInPictureElement === currentVideoEl) {
+          document.exitPictureInPicture().catch(() => {});
+        }
+        currentVideoEl = null;
+      }
+      if (currentIframeEl) {
+        try { currentIframeEl.src = 'about:blank'; } catch (e) {}
+        currentIframeEl = null;
+      }
+      const wrapper = document.getElementById('player-wrapper');
+      if (wrapper) wrapper.innerHTML = '';
     }
 
     function triggerVolumeHud(level01, isMuted = false) {
@@ -386,17 +514,19 @@
     }
 
     function configurePlatformUI() {
-      const isTouchMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || ('ontouchstart' in window && window.innerWidth < 1024);
-      const isDesktopWindows = !isTouchMobile && window.innerWidth >= 1024;
+      const isTouchMobile = /Android|iPhone|iPad|iPod/i.test(ua) || ('ontouchstart' in window && window.innerWidth < 1024);
+      const pipSupported = Boolean(document.pictureInPictureEnabled);
+      const showPiPBtn = pipSupported && (!isTouchMobile || isApkOrStandalone);
 
       const pipBtn = document.getElementById('btn-pip-desktop');
       if (pipBtn) {
-        pipBtn.classList.toggle('hidden', !isDesktopWindows);
-        pipBtn.classList.toggle('flex', isDesktopWindows);
+        pipBtn.classList.toggle('hidden', !showPiPBtn);
+        pipBtn.classList.toggle('flex', showPiPBtn);
       }
 
       const badge = document.getElementById('device-badge');
-      if (isApkOrStandalone) badge.textContent = 'APP / TV';
+      if (isAndroidTV) badge.textContent = 'ANDROID TV';
+      else if (isApkOrStandalone) badge.textContent = 'APP / APK';
       else if (isTouchMobile) badge.textContent = 'MÓVIL';
       else if (window.innerWidth >= 1366) badge.textContent = 'PC / TV';
       else badge.textContent = 'WEB';
@@ -630,32 +760,44 @@
       }).join('');
     }
 
-    async function startVideoPlayback(video) {
-      clearTimeout(signalTimeout);
-      hideOfflineState();
+    async function startVideoPlayback(video, sessionToken) {
+      if (sessionToken !== playSessionToken) return;
       video.muted = false;
       updateMuteIcon(false);
       try {
         await video.play();
+        if (sessionToken !== playSessionToken) return;
+        reconnectAttempts = 0;
+        hideOfflineState();
+        hideLoadingState();
       } catch (err) {
+        if (sessionToken !== playSessionToken) return;
         if (isApkOrStandalone) {
           video.muted = false;
           updateMuteIcon(false);
+          hideLoadingState();
         } else {
           video.muted = true;
           updateMuteIcon(true);
-          try { await video.play(); } catch (e2) {}
+          try {
+            await video.play();
+            if (sessionToken !== playSessionToken) return;
+            reconnectAttempts = 0;
+            hideOfflineState();
+            hideLoadingState();
+          } catch (e2) {}
         }
       }
     }
 
-    function renderIframeStream(rawUrl, type, forceUnmuted = false) {
+    function renderIframeStream(rawUrl, type, forceUnmuted = false, sessionToken = playSessionToken) {
+      if (sessionToken !== playSessionToken) return;
       const wrapper = document.getElementById('player-wrapper');
       wrapper.innerHTML = '';
       currentIframeEl = null;
       clearTimeout(signalTimeout);
 
-      const muteParam = (!forceUnmuted && !isApkOrStandalone && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) ? 1 : 0;
+      const muteParam = (!forceUnmuted && !isApkOrStandalone && /Android|iPhone|iPad|iPod/i.test(ua)) ? 1 : 0;
       updateMuteIcon(muteParam === 1);
 
       const embedUrl = buildEmbedUrl(rawUrl, type, muteParam);
@@ -664,6 +806,8 @@
         return;
       }
 
+      showLoadingState('Cargando señal...');
+
       const iframe = document.createElement('iframe');
       iframe.src = embedUrl;
       iframe.allow = "autoplay; fullscreen; encrypted-media; picture-in-picture; web-share";
@@ -671,11 +815,19 @@
       iframe.setAttribute("allowtransparency", "true");
       iframe.referrerPolicy = "strict-origin-when-cross-origin";
 
+      signalTimeout = setTimeout(() => {
+        if (sessionToken !== playSessionToken) return;
+        hideLoadingState();
+      }, 4500);
+
       iframe.onload = () => {
+        if (sessionToken !== playSessionToken) return;
         clearTimeout(signalTimeout);
         hideOfflineState();
+        hideLoadingState();
       };
       iframe.onerror = () => {
+        if (sessionToken !== playSessionToken) return;
         clearTimeout(signalTimeout);
         showOfflineState();
       };
@@ -684,16 +836,193 @@
       currentIframeEl = iframe;
     }
 
+    // [MOD 9] Reintento automático acotado ante cortes, falta de búfer o pérdida de señal
+    function attemptAutoRecovery(channelId, sessionToken, reason = 'stall') {
+      if (sessionToken !== playSessionToken || manualPaused) return;
+      if (channelId !== currentChannelId) return;
+
+      if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+        clearPlaybackTimers();
+        showOfflineState();
+        return;
+      }
+
+      reconnectAttempts += 1;
+      const delayMs = Math.min(4000, 900 * reconnectAttempts);
+      showLoadingState('Reconectando señal...');
+
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => {
+        if (sessionToken !== playSessionToken || manualPaused || currentChannelId !== channelId) return;
+
+        const ch = allChannels.find(c => c.id === channelId);
+        if (!ch) {
+          showOfflineState();
+          return;
+        }
+
+        const inPiP = Boolean(document.pictureInPictureElement);
+        wasInPiP = wasInPiP || inPiP;
+
+        if (hlsInstance && currentVideoEl && reason === 'buffer') {
+          try {
+            hlsInstance.startLoad();
+            currentVideoEl.play().catch(() => {});
+            signalTimeout = setTimeout(() => {
+              if (sessionToken === playSessionToken && currentVideoEl && currentVideoEl.readyState < 2) {
+                playChannel(channelId, { isRecovery: true, preservePiP: wasInPiP, sessionToken });
+              }
+            }, 6000);
+            return;
+          } catch (e) {}
+        }
+
+        playChannel(channelId, { isRecovery: true, preservePiP: wasInPiP, sessionToken });
+      }, delayMs);
+    }
+
+    function attachVideoHealthHandlers(video, channelId, sessionToken) {
+      const armStallWatchdog = () => {
+        clearTimeout(stallWatchdogTimer);
+        if (manualPaused) return;
+        stallWatchdogTimer = setTimeout(() => {
+          if (sessionToken !== playSessionToken || manualPaused) return;
+          if (video.paused && !video.ended) {
+            video.play().catch(() => attemptAutoRecovery(channelId, sessionToken, 'stall'));
+          } else if (video.readyState < 3) {
+            attemptAutoRecovery(channelId, sessionToken, 'buffer');
+          }
+        }, 7000);
+      };
+
+      video.addEventListener('loadstart', () => {
+        if (sessionToken !== playSessionToken) return;
+        showLoadingState(reconnectAttempts > 0 ? 'Reconectando señal...' : 'Cargando señal...');
+      });
+
+      video.addEventListener('waiting', () => {
+        if (sessionToken !== playSessionToken || manualPaused) return;
+        showLoadingState(reconnectAttempts > 0 ? 'Reconectando señal...' : 'Cargando búfer...');
+        armStallWatchdog();
+      });
+
+      video.addEventListener('stalled', () => {
+        if (sessionToken !== playSessionToken || manualPaused) return;
+        showLoadingState('Reconectando señal...');
+        armStallWatchdog();
+      });
+
+      video.addEventListener('canplay', () => {
+        if (sessionToken !== playSessionToken) return;
+        clearTimeout(stallWatchdogTimer);
+        hideOfflineState();
+        hideLoadingState();
+      });
+
+      video.addEventListener('playing', () => {
+        if (sessionToken !== playSessionToken) return;
+        clearPlaybackTimers();
+        reconnectAttempts = 0;
+        hideOfflineState();
+        hideLoadingState();
+        updatePlayPauseIcon(false);
+      });
+
+      video.addEventListener('play', () => {
+        if (sessionToken !== playSessionToken) return;
+        manualPaused = false;
+        clearTimeout(signalTimeout);
+        hideOfflineState();
+        updatePlayPauseIcon(false);
+      });
+
+      video.addEventListener('pause', () => {
+        if (sessionToken !== playSessionToken) return;
+        updatePlayPauseIcon(true);
+        if (!manualPaused && !video.ended) {
+          armStallWatchdog();
+        }
+      });
+
+      video.addEventListener('volumechange', () => {
+        if (sessionToken !== playSessionToken) return;
+        updateMuteIcon(video.muted || video.volume === 0);
+      });
+
+      video.addEventListener('error', () => {
+        if (sessionToken !== playSessionToken) return;
+        clearTimeout(signalTimeout);
+        attemptAutoRecovery(channelId, sessionToken, 'error');
+      });
+
+      video.addEventListener('enterpictureinpicture', () => {
+        if (sessionToken !== playSessionToken) return;
+        wasInPiP = true;
+      });
+
+      video.addEventListener('leavepictureinpicture', () => {
+        if (sessionToken !== playSessionToken) return;
+        if (!reconnectTimer && !pipRetryTimer) {
+          wasInPiP = false;
+        }
+      });
+    }
+
+    async function tryRestorePiPOnVideo(video, sessionToken) {
+      if (!wasInPiP || !video || sessionToken !== playSessionToken) return;
+      if (!document.pictureInPictureEnabled || document.pictureInPictureElement === video) {
+        wasInPiP = false;
+        return;
+      }
+
+      const requestNow = async () => {
+        if (sessionToken !== playSessionToken || !wasInPiP || !video.isConnected) return;
+        try {
+          if (video.readyState >= 1) {
+            await video.requestPictureInPicture();
+            wasInPiP = false;
+          }
+        } catch (e) {
+          clearTimeout(pipRetryTimer);
+          pipRetryTimer = setTimeout(() => {
+            wasInPiP = false;
+          }, 2500);
+        }
+      };
+
+      if (video.readyState >= 1) {
+        await requestNow();
+      } else {
+        video.addEventListener('loadedmetadata', requestNow, { once: true });
+        pipRetryTimer = setTimeout(() => {
+          wasInPiP = false;
+        }, 4500);
+      }
+    }
+
     // ==========================================
-    // FUNCIÓN PRINCIPAL DE REPRODUCCIÓN (MODIFICADA DE FORMA SEGURA)
+    // FUNCIÓN PRINCIPAL DE REPRODUCCIÓN
     // ==========================================
-    window.playChannel = async (channelId) => {
+    window.playChannel = async (channelId, options = {}) => {
+      const { isRecovery = false, preservePiP = false, sessionToken: forcedToken = null } = options;
       const ch = allChannels.find(c => c.id === channelId);
       if (!ch) return;
+
+      const isSameChannelRecovery = isRecovery && forcedToken === playSessionToken;
+      const sessionToken = isSameChannelRecovery ? playSessionToken : ++playSessionToken;
+
+      const activePiPEl = document.pictureInPictureElement;
+      const shouldKeepPiP = Boolean(preservePiP || (activePiPEl && activePiPEl === currentVideoEl));
+      wasInPiP = shouldKeepPiP;
+
       currentChannelId = ch.id;
+      manualPaused = false;
+      if (!isSameChannelRecovery) {
+        reconnectAttempts = 0;
+      }
 
       hideOfflineState();
-      clearTimeout(signalTimeout);
+      showLoadingState(isRecovery ? 'Reconectando señal...' : 'Cargando canal...');
 
       renderCurrentChannelMeta(ch);
       const overlayName = document.getElementById('overlay-channel-name');
@@ -713,11 +1042,9 @@
       filterAndRenderChannels();
       showControlsTemporarily();
 
-      const wrapper = document.getElementById('player-wrapper');
-      if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
-      currentVideoEl = null;
-      currentIframeEl = null;
-      wrapper.innerHTML = '';
+      // Destruye cualquier reproducción previa antes de cargar el nuevo canal
+      destroyActiveMedia(shouldKeepPiP);
+      if (sessionToken !== playSessionToken) return;
 
       let rawUrl = (ch.url || '').trim();
       if (!rawUrl) {
@@ -727,6 +1054,14 @@
 
       let type = detectStreamType(rawUrl, ch.type);
 
+      // Si existe puente nativo Android configurado y se solicita uso nativo en APK, delega de forma segura
+      if (isApkOrStandalone && !shouldKeepPiP && tryNativeAndroidPlayback(ch, isRecovery)) {
+        signalTimeout = setTimeout(() => {
+          if (sessionToken === playSessionToken) hideLoadingState();
+        }, 3000);
+        return;
+      }
+
       // --- INTERCEPTOR DAILYMOTION ---
       if (type === 'dailymotion') {
         let videoId = '';
@@ -734,34 +1069,34 @@
         else if (rawUrl.includes('dai.ly/')) videoId = rawUrl.split('dai.ly/')[1].split('?')[0];
 
         if (videoId) {
-          wrapper.innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 gap-3 bg-black"><i class="fa-solid fa-circle-notch fa-spin text-3xl text-indigo-500"></i><span class="text-sm">Procesando señal de Dailymotion...</span></div>`;
-          
           try {
             const metaUrl = `https://www.dailymotion.com/player/metadata/video/${videoId}`;
             let response = await fetch(metaUrl, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' } });
-            
+            if (sessionToken !== playSessionToken) return;
+
             if (!response.ok || response.headers.get('content-type')?.includes('text/html')) {
               response = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(metaUrl)}`);
+              if (sessionToken !== playSessionToken) return;
             }
-            
+
             if (response.ok) {
               const data = await response.json();
+              if (sessionToken !== playSessionToken) return;
               if (data?.qualities?.auto?.length > 0) {
-                rawUrl = data.qualities.auto[0].url; // Reemplazamos con la URL m3u8 real
-                type = 'hls'; // ¡Forzamos el tipo a HLS para usar tu reproductor nativo!
+                rawUrl = data.qualities.auto[0].url;
+                type = 'hls';
               }
             }
-          } catch (e) {
-            console.warn("Fallo en extracción Dailymotion, usando fallback iframe", e);
-          }
+          } catch (e) {}
 
-          // Si después del intento sigue siendo 'dailymotion' (falló la extracción), usamos el iframe original como respaldo
+          if (sessionToken !== playSessionToken) return;
+
           if (type === 'dailymotion') {
-            renderIframeStream(ch.url, 'dailymotion', false);
+            renderIframeStream(ch.url, 'dailymotion', false, sessionToken);
             return;
           }
         } else {
-          renderIframeStream(ch.url, 'dailymotion', false);
+          renderIframeStream(ch.url, 'dailymotion', false, sessionToken);
           return;
         }
       }
@@ -773,6 +1108,7 @@
           return;
         }
 
+        const wrapper = document.getElementById('player-wrapper');
         const video = document.createElement('video');
         video.controls = false;
         video.autoplay = true;
@@ -783,47 +1119,55 @@
         wrapper.appendChild(video);
         currentVideoEl = video;
 
-        video.addEventListener('play', () => {
-          clearTimeout(signalTimeout);
-          hideOfflineState();
-          updatePlayPauseIcon(false);
-        });
-        video.addEventListener('pause', () => updatePlayPauseIcon(true));
-        video.addEventListener('volumechange', () => {
-          updateMuteIcon(video.muted || video.volume === 0);
-        });
-        video.addEventListener('error', () => {
-          clearTimeout(signalTimeout);
-          showOfflineState();
-        });
+        attachVideoHealthHandlers(video, ch.id, sessionToken);
 
         signalTimeout = setTimeout(() => {
+          if (sessionToken !== playSessionToken) return;
           if (video.readyState < 2) {
-            showOfflineState();
+            attemptAutoRecovery(ch.id, sessionToken, 'timeout');
+          } else {
+            hideLoadingState();
           }
-        }, 12000);
+        }, 10000);
 
         if (Hls.isSupported()) {
           hlsInstance = new Hls({
             enableWorker: true,
             lowLatencyMode: true,
-            backBufferLength: 30
+            backBufferLength: 30,
+            manifestLoadingTimeOut: 10000,
+            fragLoadingTimeOut: 12000
           });
           hlsInstance.loadSource(rawUrl);
           hlsInstance.attachMedia(video);
-          hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => startVideoPlayback(video));
+          hlsInstance.on(Hls.Events.MANIFEST_PARSED, async () => {
+            if (sessionToken !== playSessionToken) return;
+            await startVideoPlayback(video, sessionToken);
+            await tryRestorePiPOnVideo(video, sessionToken);
+          });
           hlsInstance.on(Hls.Events.ERROR, (event, data) => {
+            if (sessionToken !== playSessionToken) return;
             if (data.fatal) {
-              clearTimeout(signalTimeout);
-              showOfflineState();
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && reconnectAttempts === 0) {
+                reconnectAttempts += 1;
+                try {
+                  hlsInstance.recoverMediaError();
+                  return;
+                } catch (e) {}
+              }
+              attemptAutoRecovery(ch.id, sessionToken, 'hls_fatal');
             }
           });
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
           video.src = rawUrl;
-          video.addEventListener('loadedmetadata', () => startVideoPlayback(video));
+          video.addEventListener('loadedmetadata', async () => {
+            if (sessionToken !== playSessionToken) return;
+            await startVideoPlayback(video, sessionToken);
+            await tryRestorePiPOnVideo(video, sessionToken);
+          });
         }
       } else {
-        renderIframeStream(rawUrl, type, false);
+        renderIframeStream(rawUrl, type, false, sessionToken);
       }
     };
 
@@ -918,14 +1262,21 @@
 
     window.togglePlayPause = () => {
       if (currentVideoEl) {
-        if (currentVideoEl.paused) currentVideoEl.play().catch(() => {});
-        else currentVideoEl.pause();
+        if (currentVideoEl.paused) {
+          manualPaused = false;
+          currentVideoEl.play().catch(() => {});
+        } else {
+          manualPaused = true;
+          clearPlaybackTimers();
+          hideLoadingState();
+          currentVideoEl.pause();
+        }
       } else if (currentChannelId) {
         const ch = allChannels.find(c => c.id === currentChannelId);
         if (!ch) return;
         const cleanUrl = (ch.url || '').trim();
         const type = detectStreamType(cleanUrl, ch.type);
-        renderIframeStream(cleanUrl, type, true);
+        renderIframeStream(cleanUrl, type, true, playSessionToken);
       }
       showControlsTemporarily();
     };
@@ -934,6 +1285,7 @@
       if (currentVideoEl) {
         currentVideoEl.muted = !currentVideoEl.muted;
         if (!currentVideoEl.muted && currentVideoEl.paused) {
+          manualPaused = false;
           currentVideoEl.play().catch(() => {});
         }
         updateMuteIcon(currentVideoEl.muted);
@@ -943,7 +1295,7 @@
         const cleanUrl = (ch.url || '').trim();
         const type = detectStreamType(cleanUrl, ch.type);
         updateMuteIcon(false);
-        renderIframeStream(cleanUrl, type, true);
+        renderIframeStream(cleanUrl, type, true, playSessionToken);
       }
       showControlsTemporarily();
     };
@@ -952,9 +1304,11 @@
       try {
         if (!currentVideoEl) return;
         if (document.pictureInPictureElement) {
+          wasInPiP = false;
           await document.exitPictureInPicture();
         } else if (document.pictureInPictureEnabled && currentVideoEl.requestPictureInPicture) {
           await currentVideoEl.requestPictureInPicture();
+          wasInPiP = true;
         }
       } catch (err) {}
     };
@@ -962,7 +1316,7 @@
     window.toggleFullscreen = async () => {
       const shell = document.getElementById('player-shell');
       const isFs = document.fullscreenElement || document.webkitFullscreenElement;
-      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(ua);
 
       if (!isFs) {
         try {
@@ -1057,7 +1411,10 @@
     };
 
     window.reloadChannel = () => {
-      if (currentChannelId) playChannel(currentChannelId);
+      if (currentChannelId) {
+        reconnectAttempts = 0;
+        playChannel(currentChannelId, { preservePiP: Boolean(document.pictureInPictureElement) });
+      }
     };
 
     window.openSuggestModal = () => {
