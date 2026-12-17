@@ -28,6 +28,7 @@
       user-select: none;
       overscroll-behavior: none;
       overscroll-behavior-y: none;
+      min-height: 100%;
     }
     ::-webkit-scrollbar { width: 5px; height: 5px; }
     ::-webkit-scrollbar-track { background: #18181b; }
@@ -36,6 +37,7 @@
 
     #channel-list {
       overscroll-behavior-y: contain;
+      touch-action: pan-y;
     }
 
     .channel-active {
@@ -143,7 +145,7 @@
           <span class="text-[10px] sm:text-[11px] text-emerald-400 flex items-center gap-1 font-medium">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> EN VIVO
           </span>
-          <span id="device-badge" class="text-[10px] text-zinc-400 bg-zinc-900 border border-zinc-800 px-1.5 py-0.2 rounded"></span>
+          <span id="device-badge" class="hidden text-[10px] text-zinc-400 bg-zinc-900 border border-zinc-800 px-1.5 py-0.2 rounded"></span>
         </div>
       </div>
     </div>
@@ -375,6 +377,7 @@
 
     // Estado para prevenir recarga por "tirar para actualizar" en móvil y APK
     let ptrStartY = 0;
+    let ptrLastY = 0;
 
     const MAX_RECONNECT_ATTEMPTS = 3;
 
@@ -544,11 +547,14 @@
       }
 
       const badge = document.getElementById('device-badge');
-      if (isAndroidTV) badge.textContent = 'ANDROID TV';
-      else if (isApkOrStandalone) badge.textContent = 'APP / APK';
-      else if (isTouchMobile) badge.textContent = 'MÓVIL';
-      else if (window.innerWidth >= 1366) badge.textContent = 'PC / TV';
-      else badge.textContent = 'WEB';
+      if (badge) {
+        badge.classList.add('hidden');
+        if (isAndroidTV) badge.textContent = 'ANDROID TV';
+        else if (isApkOrStandalone) badge.textContent = 'APP / APK';
+        else if (isTouchMobile) badge.textContent = 'MÓVIL';
+        else if (window.innerWidth >= 1366) badge.textContent = 'PC / TV';
+        else badge.textContent = 'WEB';
+      }
 
       syncFullscreenState();
     }
@@ -1473,15 +1479,28 @@
     document.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       ptrStartY = e.touches[0].clientY;
+      ptrLastY = ptrStartY;
     }, { passive: true });
 
     document.addEventListener('touchmove', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       const currentY = e.touches[0].clientY;
-      const deltaY = currentY - ptrStartY;
+      const pullFromStart = currentY - ptrStartY;
+      const pullingDown = currentY > ptrLastY;
+      ptrLastY = currentY;
 
-      if (window.scrollY <= 0 && deltaY > 8) {
-        if (e.cancelable) e.preventDefault();
+      const listEl = document.getElementById('channel-list');
+      const insideChannelList = listEl && listEl.contains(e.target);
+
+      // Si está dentro de la lista de canales y ya llegó al tope superior de la lista tirando hacia abajo
+      if (insideChannelList && listEl.scrollTop <= 0 && pullingDown && e.cancelable) {
+        e.preventDefault();
+        return;
+      }
+
+      // Si la página está en el tope superior y tira hacia abajo fuera de un contenedor desplazable
+      if (!insideChannelList && window.scrollY <= 0 && (pullFromStart > 4 || pullingDown) && e.cancelable) {
+        e.preventDefault();
       }
     }, { passive: false });
 
