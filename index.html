@@ -20,17 +20,23 @@
   
   <style>
     * { -webkit-tap-highlight-color: transparent; }
+    html,
     body {
       background-color: #09090b;
       color: #f4f4f5;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       user-select: none;
+      overscroll-behavior: none;
       overscroll-behavior-y: none;
     }
     ::-webkit-scrollbar { width: 5px; height: 5px; }
     ::-webkit-scrollbar-track { background: #18181b; }
     ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 999px; }
     ::-webkit-scrollbar-thumb:hover { background: #6366f1; }
+
+    #channel-list {
+      overscroll-behavior-y: contain;
+    }
 
     .channel-active {
       background: linear-gradient(90deg, rgba(99,102,241,0.28) 0%, rgba(24,24,27,0.85) 100%);
@@ -366,6 +372,9 @@
     let touchStartY = 0;
     let touchMoved = false;
     let lastTapTime = 0;
+
+    // Estado para prevenir recarga por "tirar para actualizar" en móvil y APK
+    let ptrStartY = 0;
 
     const MAX_RECONNECT_ATTEMPTS = 3;
 
@@ -1335,7 +1344,6 @@
       layer.classList.remove('controls-hidden');
       clearTimeout(controlsTimer);
 
-      // Si está en móvil / APK y NO en pantalla completa, se mantienen siempre visibles
       if (shouldKeepControlsPinned() || isAndroidTV) return;
 
       controlsTimer = setTimeout(() => {
@@ -1387,7 +1395,6 @@
         const dy = t.clientY - touchStartY;
         const swipeThreshold = 55;
 
-        // Deslizar izquierda / derecha para cambiar de canal en móvil / APK
         if (isMobileOrApk && Math.abs(dx) > swipeThreshold && Math.abs(dx) > Math.abs(dy) * 1.35) {
           if (dx < 0) nextChannel();
           else prevChannel();
@@ -1395,7 +1402,6 @@
           return;
         }
 
-        // Doble toque sobre el video para salir de pantalla completa solo en celular / APK
         if (!touchMoved) {
           const now = Date.now();
           if (isMobileOrApk && isCurrentlyFullscreen() && now - lastTapTime < 320) {
@@ -1462,6 +1468,22 @@
         btn.textContent = "Enviar Sugerencia";
       }
     });
+
+    // Evita recarga accidental por "tirar para actualizar" en móvil y APK
+    document.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      ptrStartY = e.touches[0].clientY;
+    }, { passive: true });
+
+    document.addEventListener('touchmove', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      const currentY = e.touches[0].clientY;
+      const deltaY = currentY - ptrStartY;
+
+      if (window.scrollY <= 0 && deltaY > 8) {
+        if (e.cancelable) e.preventDefault();
+      }
+    }, { passive: false });
 
     loadAds();
   </script>
