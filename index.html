@@ -43,6 +43,7 @@
       padding-bottom: 56.25%;
       background: #000;
       overflow: hidden;
+      transform: translateZ(0);
     }
     .aspect-video-container video,
     .aspect-video-container iframe,
@@ -52,6 +53,8 @@
       width: 100%;
       height: 100%;
       border: 0;
+      transform: translateZ(0);
+      will-change: transform;
     }
 
     video::-webkit-media-controls { display: none !important; }
@@ -90,15 +93,16 @@
     }
 
     .controls-fade {
-      transition: opacity 0.25s ease;
+      transition: opacity 0.22s ease;
     }
     .controls-hidden {
       opacity: 0 !important;
       pointer-events: none !important;
     }
 
-    #volume-hud {
-      transition: opacity 0.2s ease, transform 0.2s ease;
+    #volume-hud,
+    #swipe-hint-toast {
+      transition: opacity 0.25s ease, transform 0.25s ease;
     }
 
     .tv-focusable:focus,
@@ -160,6 +164,17 @@
           </div>
         </div>
 
+        <!-- Capa gestual táctil para deslizar canal y doble toque en fullscreen -->
+        <div id="gesture-surface" class="absolute inset-0 z-25 touch-pan-y"></div>
+
+        <!-- Aviso de 6 segundos al entrar a pantalla completa en móvil / APK -->
+        <div id="swipe-hint-toast" class="hidden pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-xs">
+          <div class="bg-zinc-950/90 border border-indigo-500/40 text-zinc-100 px-3.5 py-2 rounded-full shadow-2xl flex items-center justify-center gap-2 text-xs font-medium backdrop-blur-md">
+            <i class="fa-solid fa-arrows-left-right text-indigo-400"></i>
+            <span>cambia de camal deslizando la pantalla &lt; - &gt;</span>
+          </div>
+        </div>
+
         <!-- Indicador de carga discreto -->
         <div id="loading-overlay" class="hidden pointer-events-none absolute inset-0 z-20 bg-black/55 backdrop-blur-[2px] flex-col items-center justify-center text-center p-4 transition-opacity">
           <div class="bg-zinc-950/90 border border-white/10 px-4 py-3 rounded-xl shadow-xl flex items-center gap-3">
@@ -192,16 +207,16 @@
         </div>
 
         <!-- Controles superpuestos -->
-        <div id="custom-controls-layer" onclick="handlePlayerTap()" class="controls-fade absolute inset-0 z-30 flex flex-col justify-between bg-gradient-to-b from-black/80 via-transparent to-black/90 p-2.5 sm:p-4">
+        <div id="custom-controls-layer" class="controls-fade absolute inset-0 z-30 pointer-events-none flex flex-col justify-between bg-gradient-to-b from-black/80 via-transparent to-black/90 p-2.5 sm:p-4">
 
-          <div class="flex items-center justify-between gap-2" onclick="event.stopPropagation()">
+          <div class="flex items-center justify-between gap-2 pointer-events-auto">
             <div class="flex items-center gap-2.5 bg-black/60 backdrop-blur-sm border border-white/10 px-3 py-1.5 rounded-lg max-w-full">
               <img id="overlay-channel-logo" src="" alt="" class="w-6 h-6 rounded object-contain bg-zinc-900 p-0.5 hidden shrink-0">
               <span id="overlay-channel-name" class="text-xs sm:text-sm font-bold text-white truncate"></span>
             </div>
           </div>
 
-          <div class="flex items-center justify-between gap-2" onclick="event.stopPropagation()">
+          <div class="flex items-center justify-between gap-2 pointer-events-auto">
             <div class="flex items-center gap-1.5 flex-wrap">
               <button id="btn-play-pause" onclick="togglePlayPause()" title="Play / Pausa" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shadow-lg active:scale-95">
                 <i id="icon-play-pause" class="fa-solid fa-pause text-xs sm:text-sm"></i>
@@ -331,7 +346,7 @@
     let playSessionToken = 0;
     let hlsInstance = null;
     let shakaInstance = null;
-    let ytPlayerInstance = null; // Instancia del reproductor de YouTube
+    let ytPlayerInstance = null;
     let currentVideoEl = null;
     let currentIframeEl = null;
     let controlsTimer = null;
@@ -339,11 +354,18 @@
     let stallWatchdogTimer = null;
     let reconnectTimer = null;
     let volumeHudTimer = null;
+    let swipeHintTimer = null;
     let physicalVolumeLevel = 1;
     let reconnectAttempts = 0;
     let manualPaused = false;
     let wasInPiP = false;
     let pipRetryTimer = null;
+
+    // Estado táctil para deslizar canal y doble toque en pantalla completa
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchMoved = false;
+    let lastTapTime = 0;
 
     const MAX_RECONNECT_ATTEMPTS = 3;
 
@@ -363,6 +385,31 @@
     }
 
     const isApkOrStandalone = detectApkEnvironment();
+    const isMobileOrApk = isAndroidMobile || isApkOrStandalone || (/iPhone|iPad|iPod/i.test(ua) && !isAndroidTV);
+
+    function isCurrentlyFullscreen() {
+      return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    }
+
+    function shouldKeepControlsPinned() {
+      return isMobileOrApk && !isCurrentlyFullscreen();
+    }
+
+    function showSwipeHint6Seconds() {
+      const toast = document.getElementById('swipe-hint-toast');
+      if (!toast) return;
+      toast.classList.remove('hidden');
+      clearTimeout(swipeHintTimer);
+      swipeHintTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 6000);
+    }
+
+    function hideSwipeHint() {
+      clearTimeout(swipeHintTimer);
+      const toast = document.getElementById('swipe-hint-toast');
+      if (toast) toast.classList.add('hidden');
+    }
 
     function tryNativeAndroidPlayback(channel, isReconnect = false) {
       const bridge = window.AndroidInterface || window.NativePlayer || window.StreamTVNative;
@@ -424,8 +471,7 @@
 
     function destroyActiveMedia(keepPiPIntent = false) {
       clearPlaybackTimers();
-      
-      // Limpiar YouTube
+
       if (ytPlayerInstance) {
         try { ytPlayerInstance.destroy(); } catch (e) {}
         ytPlayerInstance = null;
@@ -525,14 +571,13 @@
       }
 
       if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
-        const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        const isFs = isCurrentlyFullscreen();
         if (['ArrowUp', 'ArrowRight', 'ChannelUp', 'MediaTrackNext'].includes(e.key)) { e.preventDefault(); nextChannel(); } 
         else if (['ArrowDown', 'ArrowLeft', 'ChannelDown', 'MediaTrackPrevious'].includes(e.key)) { e.preventDefault(); prevChannel(); } 
         else if (e.key === 'MediaPlayPause' || e.key === ' ') { e.preventDefault(); togglePlayPause(); } 
         else if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); } 
         else if (e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); } 
         else if (e.key === 'Escape' && isFs) { toggleFullscreen(); } 
-        else if (e.key === 'Enter') { showControlsTemporarily(); }
         else { showControlsTemporarily(); }
       }
     });
@@ -859,7 +904,6 @@
       else { video.addEventListener('loadedmetadata', requestNow, { once: true }); pipRetryTimer = setTimeout(() => { wasInPiP = false; }, 4500); }
     }
 
-    // Función para asegurar que la API de YouTube esté lista
     function ensureYouTubeAPI(callback) {
       if (typeof YT !== 'undefined' && YT.Player) {
         callback();
@@ -989,12 +1033,12 @@
             videoId: videoId,
             playerVars: {
               autoplay: 1,
-              controls: 0,          // Oculta controles de YouTube para usar los tuyos
-              modestbranding: 1,    // Minimiza el logo de YouTube
-              rel: 0,               // No muestra videos relacionados al final
-              playsinline: 1,       // ¡CLAVE PARA MÓVIL/APK! Evita que se abra en app externa
-              iv_load_policy: 3,    // Oculta anotaciones
-              disablekb: 1,         // Deshabilita controles de teclado de YouTube
+              controls: 0,
+              modestbranding: 1,
+              rel: 0,
+              playsinline: 1,
+              iv_load_policy: 3,
+              disablekb: 1,
               origin: window.location.origin
             },
             events: {
@@ -1042,7 +1086,7 @@
         video.playsInline = true;
         video.setAttribute('webkit-playsinline', 'true');
         video.setAttribute('playsinline', 'true');
-        video.setAttribute('x5-video-player-type', 'h5'); // Optimización para WebViews Android
+        video.setAttribute('x5-video-player-type', 'h5');
         video.setAttribute('x-webkit-airplay', 'allow');
         video.setAttribute('controlsList', 'nodownload noplaybackrate');
         wrapper.appendChild(video);
@@ -1060,8 +1104,11 @@
           if (Hls.isSupported()) {
             hlsInstance = new Hls({
               enableWorker: true,
-              lowLatencyMode: true,
-              backBufferLength: 30,
+              lowLatencyMode: false,
+              backBufferLength: isAndroidTV ? 15 : 24,
+              maxBufferLength: isAndroidTV ? 20 : 30,
+              maxMaxBufferLength: isAndroidTV ? 30 : 45,
+              liveSyncDurationCount: 3,
               manifestLoadingTimeOut: 10000,
               fragLoadingTimeOut: 12000
             });
@@ -1096,13 +1143,13 @@
             shakaInstance = new shaka.Player(video);
             shakaInstance.configure({
               streaming: {
-                bufferingGoal: 30,
+                bufferingGoal: isAndroidTV ? 16 : 24,
                 rebufferingGoal: 2,
-                retryParameters: { maxAttempts: 5, baseDelay: 1000, backoffFactor: 2 }
+                retryParameters: { maxAttempts: 4, baseDelay: 1000, backoffFactor: 2 }
               }
             });
-            
-            shakaInstance.addEventListener('error', (event) => {
+
+            shakaInstance.addEventListener('error', () => {
               if (sessionToken !== playSessionToken) return;
               attemptAutoRecovery(ch.id, sessionToken, 'dash_fatal');
             });
@@ -1184,7 +1231,7 @@
         if (currentVideoEl.paused) { manualPaused = false; currentVideoEl.play().catch(() => {}); } 
         else { manualPaused = true; clearPlaybackTimers(); hideLoadingState(); currentVideoEl.pause(); }
       } else if (ytPlayerInstance && typeof ytPlayerInstance.getPlayerState === 'function') {
-        if (ytPlayerInstance.getPlayerState() === 1) { // 1 = Playing
+        if (ytPlayerInstance.getPlayerState() === 1) {
           manualPaused = true;
           ytPlayerInstance.pauseVideo();
         } else {
@@ -1231,18 +1278,20 @@
 
     window.toggleFullscreen = async () => {
       const shell = document.getElementById('player-shell');
-      const isFs = document.fullscreenElement || document.webkitFullscreenElement;
-      const isMobile = /Android|iPhone|iPad|iPod/i.test(ua);
+      const isFs = isCurrentlyFullscreen();
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(ua) && !isAndroidTV;
 
       if (!isFs) {
         try {
           if (shell.requestFullscreen) await shell.requestFullscreen();
           else if (shell.webkitRequestFullscreen) await shell.webkitRequestFullscreen();
           if (isMobile && screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape').catch(() => {});
+          if (isMobileOrApk) showSwipeHint6Seconds();
           showControlsTemporarily();
         } catch (err) {}
       } else {
         try {
+          hideSwipeHint();
           if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
           if (document.exitFullscreen) await document.exitFullscreen();
           else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
@@ -1251,9 +1300,11 @@
     };
 
     function syncFullscreenState() {
-      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      const isFs = isCurrentlyFullscreen();
+      const layer = document.getElementById('custom-controls-layer');
       const icon = document.getElementById('icon-fs');
       const label = document.getElementById('label-fs');
+
       if (icon) {
         if (isFs && isAndroidMobile) icon.className = 'fa-solid fa-down-left-and-up-right-to-center';
         else icon.className = isFs ? 'fa-solid fa-compress' : 'fa-solid fa-expand';
@@ -1262,8 +1313,17 @@
         if (isFs && isAndroidMobile) label.classList.add('hidden');
         else { label.textContent = isFs ? 'Minimizar' : 'Completa'; label.classList.toggle('hidden', isAndroidMobile); }
       }
-      if (!isFs && screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
-      showControlsTemporarily();
+      if (!isFs) {
+        hideSwipeHint();
+        if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
+      }
+
+      if (shouldKeepControlsPinned() || isAndroidTV) {
+        clearTimeout(controlsTimer);
+        if (layer) layer.classList.remove('controls-hidden');
+      } else {
+        showControlsTemporarily();
+      }
     }
 
     document.addEventListener('fullscreenchange', syncFullscreenState);
@@ -1271,20 +1331,85 @@
 
     function showControlsTemporarily() {
       const layer = document.getElementById('custom-controls-layer');
+      if (!layer) return;
       layer.classList.remove('controls-hidden');
       clearTimeout(controlsTimer);
-      controlsTimer = setTimeout(() => { layer.classList.add('controls-hidden'); }, 3500);
+
+      // Si está en móvil / APK y NO en pantalla completa, se mantienen siempre visibles
+      if (shouldKeepControlsPinned() || isAndroidTV) return;
+
+      controlsTimer = setTimeout(() => {
+        if (!shouldKeepControlsPinned() && !isAndroidTV) {
+          layer.classList.add('controls-hidden');
+        }
+      }, 3500);
     }
 
-    window.handlePlayerTap = () => {
+    function toggleControlsVisibility() {
+      if (shouldKeepControlsPinned()) {
+        showControlsTemporarily();
+        return;
+      }
       const layer = document.getElementById('custom-controls-layer');
+      if (!layer) return;
       if (layer.classList.contains('controls-hidden')) showControlsTemporarily();
       else layer.classList.add('controls-hidden');
-    };
+    }
 
+    // Gestos táctiles en móvil / APK: deslizar horizontal para cambiar de canal + doble toque para salir de fullscreen
+    const gestureSurface = document.getElementById('gesture-surface');
     const playerShell = document.getElementById('player-shell');
+
+    if (gestureSurface) {
+      gestureSurface.addEventListener('touchstart', (e) => {
+        if (!e.touches || e.touches.length === 0) return;
+        const t = e.touches[0];
+        touchStartX = t.clientX;
+        touchStartY = t.clientY;
+        touchMoved = false;
+        showControlsTemporarily();
+      }, { passive: true });
+
+      gestureSurface.addEventListener('touchmove', (e) => {
+        if (!e.touches || e.touches.length === 0) return;
+        const t = e.touches[0];
+        const dx = t.clientX - touchStartX;
+        const dy = t.clientY - touchStartY;
+        if (Math.abs(dx) > 14 || Math.abs(dy) > 14) {
+          touchMoved = true;
+        }
+      }, { passive: true });
+
+      gestureSurface.addEventListener('touchend', (e) => {
+        if (!e.changedTouches || e.changedTouches.length === 0) return;
+        const t = e.changedTouches[0];
+        const dx = t.clientX - touchStartX;
+        const dy = t.clientY - touchStartY;
+        const swipeThreshold = 55;
+
+        // Deslizar izquierda / derecha para cambiar de canal en móvil / APK
+        if (isMobileOrApk && Math.abs(dx) > swipeThreshold && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          if (dx < 0) nextChannel();
+          else prevChannel();
+          lastTapTime = 0;
+          return;
+        }
+
+        // Doble toque sobre el video para salir de pantalla completa solo en celular / APK
+        if (!touchMoved) {
+          const now = Date.now();
+          if (isMobileOrApk && isCurrentlyFullscreen() && now - lastTapTime < 320) {
+            lastTapTime = 0;
+            toggleFullscreen();
+            return;
+          }
+          lastTapTime = now;
+          toggleControlsVisibility();
+        }
+      }, { passive: true });
+    }
+
     playerShell.addEventListener('mousemove', showControlsTemporarily);
-    playerShell.addEventListener('touchstart', showControlsTemporarily, { passive: true });
     showControlsTemporarily();
 
     function getNavigationPool() { return filteredChannels.length > 0 ? filteredChannels : allChannels; }
