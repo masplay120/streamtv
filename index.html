@@ -346,38 +346,31 @@
     import { collection, onSnapshot, addDoc, query, orderBy, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
     // ==========================================
-    // CAPTURADOR M3U8 + PROTECCIÓN / DISFRAZ
+    // CAPTURADORES DE TOKEN (CONFIGURADOS EN ADMIN)
     // ==========================================
-    const DEFAULT_CAPTURERS = [
-      { id: 'telef_worker', name: 'Worker Principal', baseUrl: 'https://telef.fachacarlos1.workers.dev/?url=' }
-    ];
-    // Endpoint de tu Cloudflare Worker para disfrazar M3U8 sin token y embeds no sociales
-    const SHIELD_WORKER_ENDPOINT = 'https://telef.fachacarlos1.workers.dev/shield';
-
-    let capturersMap = new Map(DEFAULT_CAPTURERS.map(c => [c.id, c.baseUrl]));
+    let capturersMap = new Map();
     const freshTokenCache = new Map(); // channelId -> { url, expiresAt }
 
     onSnapshot(doc(db, 'settings', 'capturers'), (snap) => {
+      capturersMap = new Map();
       if (snap.exists() && Array.isArray(snap.data().items)) {
-        capturersMap = new Map(snap.data().items.map(c => [c.id, c.baseUrl]));
+        snap.data().items.forEach(c => capturersMap.set(c.id, c.baseUrl));
       }
     });
-
-    function isSocialNetworkUrl(url = '') {
-      return /youtube\.com|youtu\.be|twitch\.tv|dailymotion\.com|dai\.ly/i.test(url);
-    }
 
     async function resolvePlaybackSource(ch, { forceFresh = false } = {}) {
       const mode = ch.sourceMode || 'direct';
       const sourceUrl = (ch.sourceUrl || ch.url || '').trim();
 
-      // 1) Capturador M3U8: pide token fresco al momento de reproducir
       if (mode === 'capturer' && sourceUrl) {
+        const baseUrl = capturersMap.get(ch.capturerId);
+        if (!baseUrl) {
+          return { url: ch.url || sourceUrl, type: ch.type };
+        }
         const cached = freshTokenCache.get(ch.id);
         if (!forceFresh && cached && cached.expiresAt > Date.now()) {
           return { url: cached.url, type: ch.type === 'auto' ? 'hls' : ch.type };
         }
-        const baseUrl = capturersMap.get(ch.capturerId) || DEFAULT_CAPTURERS[0].baseUrl;
         const res = await fetch(`${baseUrl}${encodeURIComponent(sourceUrl)}`, { cache: 'no-store' });
         const data = await res.json();
         const freshUrl = data?.url || (Array.isArray(data?.all_urls) ? data.all_urls[0] : '');
@@ -391,19 +384,7 @@
         return { url: freshUrl, type: ch.type === 'auto' ? 'hls' : ch.type };
       }
 
-      // 2) M3U8 sin token o embed no social -> disfrazado vía Worker
-      if (mode === 'shield' || (ch.protectNonSocial && sourceUrl && !isSocialNetworkUrl(sourceUrl))) {
-        const res = await fetch(SHIELD_WORKER_ENDPOINT, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ channelId: ch.id, target: sourceUrl })
-        });
-        if (!res.ok) throw new Error('No se pudo cargar stream protegido');
-        const data = await res.json();
-        return { url: data.streamUrl, type: data.type || (ch.type === 'auto' ? 'hls' : 'iframe') };
-      }
-
-      // 3) Directo (YouTube, Twitch, Dailymotion o M3U8 público)
+      // Canales .m3u8 directos, YouTube, Twitch, Dailymotion o embeds: reproducción directa
       return { url: sourceUrl, type: ch.type };
     }
 
