@@ -345,6 +345,68 @@
     import { db } from './firebase-config.js';
     import { collection, onSnapshot, addDoc, query, orderBy, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+    // ==========================================
+    // CAPTURADOR M3U8 + PROTECCIÓN / DISFRAZ
+    // ==========================================
+    const DEFAULT_CAPTURERS = [
+      { id: 'telef_worker', name: 'Worker Principal', baseUrl: 'https://telef.fachacarlos1.workers.dev/?url=' }
+    ];
+    // Endpoint de tu Cloudflare Worker para disfrazar M3U8 sin token y embeds no sociales
+    const SHIELD_WORKER_ENDPOINT = 'https://telef.fachacarlos1.workers.dev/shield';
+
+    let capturersMap = new Map(DEFAULT_CAPTURERS.map(c => [c.id, c.baseUrl]));
+    const freshTokenCache = new Map(); // channelId -> { url, expiresAt }
+
+    onSnapshot(doc(db, 'settings', 'capturers'), (snap) => {
+      if (snap.exists() && Array.isArray(snap.data().items)) {
+        capturersMap = new Map(snap.data().items.map(c => [c.id, c.baseUrl]));
+      }
+    });
+
+    function isSocialNetworkUrl(url = '') {
+      return /youtube\.com|youtu\.be|twitch\.tv|dailymotion\.com|dai\.ly/i.test(url);
+    }
+
+    async function resolvePlaybackSource(ch, { forceFresh = false } = {}) {
+      const mode = ch.sourceMode || 'direct';
+      const sourceUrl = (ch.sourceUrl || ch.url || '').trim();
+
+      // 1) Capturador M3U8: pide token fresco al momento de reproducir
+      if (mode === 'capturer' && sourceUrl) {
+        const cached = freshTokenCache.get(ch.id);
+        if (!forceFresh && cached && cached.expiresAt > Date.now()) {
+          return { url: cached.url, type: ch.type === 'auto' ? 'hls' : ch.type };
+        }
+        const baseUrl = capturersMap.get(ch.capturerId) || DEFAULT_CAPTURERS[0].baseUrl;
+        const res = await fetch(`${baseUrl}${encodeURIComponent(sourceUrl)}`, { cache: 'no-store' });
+        const data = await res.json();
+        const freshUrl = data?.url || (Array.isArray(data?.all_urls) ? data.all_urls[0] : '');
+        if (!data?.success || !freshUrl) throw new Error('Token no disponible');
+
+        const expMatch = freshUrl.match(/wowzatokenendtime=(\d+)/i);
+        const expiresAt = expMatch
+          ? Math.max(Date.now() + 15000, Number(expMatch[1]) * 1000 - 30000)
+          : Date.now() + 120000;
+        freshTokenCache.set(ch.id, { url: freshUrl, expiresAt });
+        return { url: freshUrl, type: ch.type === 'auto' ? 'hls' : ch.type };
+      }
+
+      // 2) M3U8 sin token o embed no social -> disfrazado vía Worker
+      if (mode === 'shield' || (ch.protectNonSocial && sourceUrl && !isSocialNetworkUrl(sourceUrl))) {
+        const res = await fetch(SHIELD_WORKER_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channelId: ch.id, target: sourceUrl })
+        });
+        if (!res.ok) throw new Error('No se pudo cargar stream protegido');
+        const data = await res.json();
+        return { url: data.streamUrl, type: data.type || (ch.type === 'auto' ? 'hls' : 'iframe') };
+      }
+
+      // 3) Directo (YouTube, Twitch, Dailymotion o M3U8 público)
+      return { url: sourceUrl, type: ch.type };
+    }
+
     let allChannels = [];
     let filteredChannels = [];
     let currentChannelId = null;
@@ -357,6 +419,8 @@
     let ytPlayerInstance = null;
     let currentVideoEl = null;
     let currentIframeEl = null;
+    let currentResolvedUrl = '';
+    let currentResolvedType = 'auto';
     let controlsTimer = null;
     let signalTimeout = null;
     let stallWatchdogTimer = null;
@@ -423,16 +487,16 @@
       if (toast) toast.classList.add('hidden');
     }
 
-    function tryNativeAndroidPlayback(channel, isReconnect = false) {
+    function tryNativeAndroidPlayback(channel, resolvedUrl, resolvedType, isReconnect = false) {
       const bridge = window.AndroidInterface || window.NativePlayer || window.StreamTVNative;
       if (!bridge) return false;
       try {
         if (typeof bridge.playChannel === 'function') {
-          bridge.playChannel(JSON.stringify({ id: channel.id, name: channel.name || '', url: channel.url || '', type: channel.type || 'auto', logo: channel.logo || '', isReconnect }));
+          bridge.playChannel(JSON.stringify({ id: channel.id, name: channel.name || '', url: resolvedUrl || channel.url || '', type: resolvedType || channel.type || 'auto', logo: channel.logo || '', isReconnect }));
           return true;
         }
-        if (typeof bridge.playStream === 'function' && channel.url) {
-          bridge.playStream(channel.url, channel.name || '');
+        if (typeof bridge.playStream === 'function' && (resolvedUrl || channel.url)) {
+          bridge.playStream(resolvedUrl || channel.url, channel.name || '');
           return true;
         }
       } catch (e) {}
@@ -971,12 +1035,24 @@
       destroyActiveMedia(shouldKeepPiP);
       if (sessionToken !== playSessionToken) return;
 
-      let rawUrl = (ch.url || '').trim();
+      let resolved;
+      try {
+        resolved = await resolvePlaybackSource(ch, { forceFresh: isRecovery });
+      } catch (e) {
+        if (sessionToken !== playSessionToken) return;
+        showOfflineState();
+        return;
+      }
+      if (sessionToken !== playSessionToken) return;
+
+      let rawUrl = (resolved.url || '').trim();
       if (!rawUrl) { showOfflineState(); return; }
 
-      let type = detectStreamType(rawUrl, ch.type);
+      let type = detectStreamType(rawUrl, resolved.type);
+      currentResolvedUrl = rawUrl;
+      currentResolvedType = type;
 
-      if (isApkOrStandalone && !shouldKeepPiP && tryNativeAndroidPlayback(ch, isRecovery)) {
+      if (isApkOrStandalone && !shouldKeepPiP && tryNativeAndroidPlayback(ch, rawUrl, type, isRecovery)) {
         signalTimeout = setTimeout(() => { if (sessionToken === playSessionToken) hideLoadingState(); }, 3000);
         return;
       }
@@ -1004,17 +1080,19 @@
               if (data?.qualities?.auto?.length > 0) {
                 rawUrl = data.qualities.auto[0].url;
                 type = 'hls';
+                currentResolvedUrl = rawUrl;
+                currentResolvedType = type;
               }
             }
           } catch (e) {}
 
           if (sessionToken !== playSessionToken) return;
           if (type === 'dailymotion') {
-            renderIframeStream(ch.url, 'dailymotion', false, sessionToken);
+            renderIframeStream(rawUrl, 'dailymotion', false, sessionToken);
             return;
           }
         } else {
-          renderIframeStream(ch.url, 'dailymotion', false, sessionToken);
+          renderIframeStream(rawUrl, 'dailymotion', false, sessionToken);
           return;
         }
       }
@@ -1256,7 +1334,9 @@
       } else if (currentChannelId) {
         const ch = allChannels.find(c => c.id === currentChannelId);
         if (!ch) return;
-        renderIframeStream(ch.url, detectStreamType(ch.url, ch.type), true, playSessionToken);
+        const targetUrl = currentResolvedUrl || ch.sourceUrl || ch.url;
+        const targetType = currentResolvedType || detectStreamType(targetUrl, ch.type);
+        renderIframeStream(targetUrl, targetType, true, playSessionToken);
       }
       showControlsTemporarily();
     };
@@ -1278,7 +1358,9 @@
         const ch = allChannels.find(c => c.id === currentChannelId);
         if (!ch) return;
         updateMuteIcon(false);
-        renderIframeStream(ch.url, detectStreamType(ch.url, ch.type), true, playSessionToken);
+        const targetUrl = currentResolvedUrl || ch.sourceUrl || ch.url;
+        const targetType = currentResolvedType || detectStreamType(targetUrl, ch.type);
+        renderIframeStream(targetUrl, targetType, true, playSessionToken);
       }
       showControlsTemporarily();
     };
@@ -1445,7 +1527,7 @@
     window.reloadChannel = () => {
       if (currentChannelId) {
         reconnectAttempts = 0;
-        playChannel(currentChannelId, { preservePiP: Boolean(document.pictureInPictureElement) });
+        playChannel(currentChannelId, { isRecovery: true, preservePiP: Boolean(document.pictureInPictureElement) });
       }
     };
 
