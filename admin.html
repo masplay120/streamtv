@@ -70,19 +70,25 @@
 
     <main class="max-w-7xl mx-auto p-6 space-y-8">
 
-      <!-- CAPTURADORES M3U8 -->
+      <!-- CAPTURADORES DE TOKEN (SOLO PLAYERS EMBED) -->
       <section class="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
-        <h2 class="font-bold text-base flex items-center gap-2 text-indigo-400">
-          <i class="fa-solid fa-wand-magic-sparkles"></i> Capturadores M3U8 + Token (Firebase)
-        </h2>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="font-bold text-base flex items-center gap-2 text-indigo-400">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> Capturadores de Token (Solo para players embed, NO para .m3u8 directos)
+          </h2>
+          <button type="button" id="btn-cancel-capturer" class="hidden text-xs bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded-lg">
+            Cancelar edición
+          </button>
+        </div>
         <div class="grid grid-cols-1 md:grid-cols-12 gap-3 text-sm">
+          <input type="hidden" id="cap-edit-id">
           <input type="text" id="cap-name" placeholder="Nombre (Ej: Worker Principal)" class="md:col-span-3 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
-          <input type="url" id="cap-base" value="https://telef.fachacarlos1.workers.dev/?url=" placeholder="https://.../?url=" class="md:col-span-6 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 font-mono text-xs">
+          <input type="url" id="cap-base" placeholder="https://tu-worker.workers.dev/?url=" class="md:col-span-6 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 font-mono text-xs">
           <button type="button" id="btn-save-capturer" class="md:col-span-3 bg-indigo-600 hover:bg-indigo-500 rounded-lg px-4 py-2 font-medium">
             Agregar Capturador
           </button>
         </div>
-        <div id="capturers-badges" class="flex flex-wrap gap-2 text-xs"></div>
+        <div id="capturers-list" class="flex flex-wrap gap-2 text-xs"></div>
       </section>
 
       <!-- AGREGAR / EDITAR CANAL -->
@@ -95,25 +101,24 @@
 
           <div class="lg:col-span-2">
             <label class="block text-xs text-zinc-400 mb-1">Nombre del Canal *</label>
-            <input type="text" id="ch-name" required placeholder="Ej: Canal 8 MDP" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
+            <input type="text" id="ch-name" required placeholder="Ej: Misiones 4" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
           </div>
 
           <div>
             <label class="block text-xs text-zinc-400 mb-1">País, Categoría *</label>
-            <input type="text" id="ch-category" required placeholder="Ej: Argentina, Aire" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
+            <input type="text" id="ch-category" required placeholder="Ej: Argentina, General" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
           </div>
 
           <div>
-            <label class="block text-xs text-zinc-400 mb-1">Modo de Origen</label>
+            <label class="block text-xs text-zinc-400 mb-1">Modo de Reproducción</label>
             <select id="ch-source-mode" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
-              <option value="capturer">Capturador M3U8 (token fresco)</option>
-              <option value="shield">Protegido / Disfrazado (sin token)</option>
-              <option value="direct">Directo (YouTube/Twitch/DM/M3U8)</option>
+              <option value="direct">Directo (.m3u8 / YouTube / Twitch / Embed)</option>
+              <option value="capturer">Capturador Token (player embed -> .m3u8)</option>
             </select>
           </div>
 
-          <div>
-            <label class="block text-xs text-zinc-400 mb-1">Elegir Capturador</label>
+          <div id="capturer-select-wrap">
+            <label class="block text-xs text-zinc-400 mb-1">Capturador</label>
             <select id="ch-capturer-id" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2"></select>
           </div>
 
@@ -127,6 +132,7 @@
             <select id="ch-type" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
               <option value="auto">Auto-detectar</option>
               <option value="hls">M3U8 (HLS)</option>
+              <option value="dash">MPD (DASH)</option>
               <option value="youtube">YouTube</option>
               <option value="twitch">Twitch</option>
               <option value="dailymotion">Dailymotion</option>
@@ -139,17 +145,10 @@
             <input type="url" id="ch-logo" placeholder="https://.../logo.png" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
           </div>
 
-          <div class="md:col-span-2 lg:col-span-3">
-            <label class="block text-xs text-zinc-400 mb-1">URL Base del Player / Stream (sin cabecera del capturador) *</label>
-            <input type="url" id="ch-source-url" required placeholder="https://repro.arcast.cloud/canal8mdp/index.php" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
+          <div class="md:col-span-2 lg:col-span-4">
+            <label id="ch-url-label" class="block text-xs text-zinc-400 mb-1">URL del Stream (.m3u8 / embed) *</label>
+            <input type="url" id="ch-source-url" required placeholder="https://.../playlist.m3u8 o https://repro.../index.php" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
             <p id="ch-endpoint-preview" class="text-[11px] text-zinc-400 mt-1 break-all"></p>
-          </div>
-
-          <div class="flex items-center pt-5">
-            <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-              <input type="checkbox" id="ch-protect-nonsocial" checked class="rounded">
-              <span>Disfrazar embeds no sociales / M3U8 sin token</span>
-            </label>
           </div>
 
           <div class="md:col-span-2 lg:col-span-6 flex items-end gap-2 flex-wrap">
@@ -171,14 +170,14 @@
           <div class="lg:col-span-7">
             <div class="flex items-center justify-between mb-2">
               <span class="text-xs font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                <i class="fa-solid fa-flask"></i> Probador Previo (No guarda tokens en Firebase)
+                <i class="fa-solid fa-flask"></i> Probador Previo
               </span>
               <button type="button" onclick="clearTester()" class="text-xs text-zinc-400 hover:text-white">Limpiar prueba</button>
             </div>
             <div id="tester-player-wrapper" class="preview-box border border-zinc-800">
               <div class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 text-xs gap-2 p-4 text-center">
                 <i class="fa-solid fa-satellite-dish text-2xl text-zinc-600"></i>
-                <span>Ingresa la URL del player y pulsa <strong>Probar Señal</strong>.</span>
+                <span>Ingresa la URL y pulsa <strong>Probar Señal</strong>.</span>
               </div>
             </div>
           </div>
@@ -193,8 +192,8 @@
               <span id="tester-detected-type" class="font-mono text-indigo-400">—</span>
             </div>
             <div>
-              <span class="text-zinc-400 block mb-0.5">Diagnóstico / JSON capturado:</span>
-              <pre id="tester-diag-text" class="text-zinc-300 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">Verifica que el capturador responda con success:true y que el M3U8 reproduzca.</pre>
+              <span class="text-zinc-400 block mb-0.5">Diagnóstico:</span>
+              <pre id="tester-diag-text" class="text-zinc-300 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">Listo para probar.</pre>
             </div>
           </div>
         </div>
@@ -260,14 +259,9 @@
     import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
     import { collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query, orderBy, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-    const DEFAULT_CAPTURERS = [
-      { id: 'telef_worker', name: 'Worker Principal', baseUrl: 'https://telef.fachacarlos1.workers.dev/?url=' }
-    ];
-
-    let capturersCache = [...DEFAULT_CAPTURERS];
+    let capturersCache = [];
     let channelsCache = [];
     let testerHls = null;
-    let testerTimeout = null;
 
     onAuthStateChanged(auth, (user) => {
       if (user) {
@@ -293,60 +287,97 @@
 
     document.getElementById('logout-btn').addEventListener('click', () => signOut(auth));
 
-    function stripCapturerPrefix(rawUrl) {
-      let clean = (rawUrl || '').trim();
-      for (const cap of capturersCache) {
-        if (clean.startsWith(cap.baseUrl)) {
-          clean = decodeURIComponent(clean.slice(cap.baseUrl.length));
-        }
-      }
-      return clean;
-    }
-
     function getSelectedCapturer() {
       const id = document.getElementById('ch-capturer-id').value;
-      return capturersCache.find(c => c.id === id) || DEFAULT_CAPTURERS[0];
+      return capturersCache.find(c => c.id === id) || capturersCache[0] || null;
     }
 
-    function updatePreviewText() {
+    function syncModeUI() {
       const mode = document.getElementById('ch-source-mode').value;
-      const base = stripCapturerPrefix(document.getElementById('ch-source-url').value);
-      const cap = getSelectedCapturer();
-      const previewEl = document.getElementById('ch-endpoint-preview');
+      const capWrap = document.getElementById('capturer-select-wrap');
+      const label = document.getElementById('ch-url-label');
+      const preview = document.getElementById('ch-endpoint-preview');
+      const rawUrl = (document.getElementById('ch-source-url').value || '').trim();
+
       if (mode === 'capturer') {
-        previewEl.textContent = `Al reproducir en index: ${cap.baseUrl}${encodeURIComponent(base)} (token NO se guarda)`;
-      } else if (mode === 'shield') {
-        previewEl.textContent = `Protegido: se disfrazará vía Worker sin exponer .m3u8 directo`;
+        capWrap.classList.remove('hidden');
+        label.textContent = 'URL del player embed a capturar *';
+        const cap = getSelectedCapturer();
+        preview.textContent = cap
+          ? `Consultará al cargar: ${cap.baseUrl}${encodeURIComponent(rawUrl)}`
+          : 'Agrega o selecciona un capturador arriba.';
       } else {
-        previewEl.textContent = `Directo: ${base}`;
+        capWrap.classList.add('hidden');
+        label.textContent = 'URL del stream (.m3u8 / embed / YouTube / Twitch) *';
+        preview.textContent = rawUrl ? `Reproducción directa en index: ${rawUrl}` : '';
       }
     }
 
     function renderCapturers() {
       const sel = document.getElementById('ch-capturer-id');
-      const currentVal = sel.value;
-      sel.innerHTML = capturersCache.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
-      if (currentVal && capturersCache.some(c => c.id === currentVal)) sel.value = currentVal;
+      const prev = sel.value;
+      sel.innerHTML = capturersCache.length
+        ? capturersCache.map(c => `<option value="${c.id}">${c.name}</option>`).join('')
+        : `<option value="">Sin capturadores configurados</option>`;
+      if (prev && capturersCache.some(c => c.id === prev)) sel.value = prev;
 
-      document.getElementById('capturers-badges').innerHTML = capturersCache.map(c => `
-        <span class="px-3 py-1 rounded-full bg-zinc-950 border border-zinc-800">
-          <strong class="text-indigo-400">${c.name}:</strong> <code class="text-zinc-300">${c.baseUrl}</code>
-        </span>
-      `).join('');
-      updatePreviewText();
+      const listEl = document.getElementById('capturers-list');
+      if (!capturersCache.length) {
+        listEl.innerHTML = `<span class="text-zinc-500">No hay capturadores guardados. Solo se usarán para players embed que requieran token.</span>`;
+      } else {
+        listEl.innerHTML = capturersCache.map(c => `
+          <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800">
+            <strong class="text-indigo-400">${c.name}</strong>
+            <code class="text-zinc-400 max-w-xs truncate">${c.baseUrl}</code>
+            <button type="button" onclick="editCapturer('${c.id}')" class="text-amber-400 hover:underline">Editar</button>
+            <button type="button" onclick="deleteCapturer('${c.id}')" class="text-red-400 hover:underline">Eliminar</button>
+          </div>
+        `).join('');
+      }
+      syncModeUI();
     }
 
+    window.editCapturer = (id) => {
+      const cap = capturersCache.find(c => c.id === id);
+      if (!cap) return;
+      document.getElementById('cap-edit-id').value = cap.id;
+      document.getElementById('cap-name').value = cap.name;
+      document.getElementById('cap-base').value = cap.baseUrl;
+      document.getElementById('btn-save-capturer').textContent = 'Actualizar Capturador';
+      document.getElementById('btn-cancel-capturer').classList.remove('hidden');
+    };
+
+    window.deleteCapturer = async (id) => {
+      if (!confirm('¿Eliminar este capturador?')) return;
+      const next = capturersCache.filter(c => c.id !== id);
+      await setDoc(doc(db, 'settings', 'capturers'), { items: next });
+      resetCapturerForm();
+    };
+
+    function resetCapturerForm() {
+      document.getElementById('cap-edit-id').value = '';
+      document.getElementById('cap-name').value = '';
+      document.getElementById('cap-base').value = '';
+      document.getElementById('btn-save-capturer').textContent = 'Agregar Capturador';
+      document.getElementById('btn-cancel-capturer').classList.add('hidden');
+    }
+
+    document.getElementById('btn-cancel-capturer').addEventListener('click', resetCapturerForm);
+
     document.getElementById('btn-save-capturer').addEventListener('click', async () => {
-      const name = document.getElementById('cap-name').value.trim() || 'Capturador';
+      const editId = document.getElementById('cap-edit-id').value;
+      const name = document.getElementById('cap-name').value.trim();
       let baseUrl = document.getElementById('cap-base').value.trim();
-      if (!baseUrl) return;
+      if (!name || !baseUrl) return alert('Completa nombre y URL del capturador.');
       if (!baseUrl.includes('?url=') && !baseUrl.endsWith('=')) {
         baseUrl += baseUrl.includes('?') ? '&url=' : '?url=';
       }
-      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '_') + '_' + Date.now().toString().slice(-4);
-      const next = [...capturersCache.filter(c => c.baseUrl !== baseUrl), { id, name, baseUrl }];
-      await setDoc(doc(db, 'settings', 'capturers'), { items: next }, { merge: true });
-      document.getElementById('cap-name').value = '';
+      const id = editId || (name.toLowerCase().replace(/[^a-z0-9]+/g, '_') + '_' + Date.now().toString().slice(-4));
+      const next = editId
+        ? capturersCache.map(c => c.id === editId ? { id, name, baseUrl } : c)
+        : [...capturersCache, { id, name, baseUrl }];
+      await setDoc(doc(db, 'settings', 'capturers'), { items: next });
+      resetCapturerForm();
     });
 
     async function fetchFreshCapturerUrl(sourceUrl, baseUrl) {
@@ -369,6 +400,7 @@
     function detectStreamType(url, forcedType) {
       if (forcedType && forcedType !== 'auto') return forcedType;
       const lower = (url || '').toLowerCase();
+      if (lower.includes('.mpd')) return 'dash';
       if (lower.includes('.m3u8')) return 'hls';
       if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'youtube';
       if (lower.includes('twitch.tv')) return 'twitch';
@@ -377,29 +409,27 @@
     }
 
     window.clearTester = () => {
-      clearTimeout(testerTimeout);
       if (testerHls) { testerHls.destroy(); testerHls = null; }
       document.getElementById('tester-player-wrapper').innerHTML = `
         <div class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 text-xs gap-2 p-4 text-center">
           <i class="fa-solid fa-satellite-dish text-2xl text-zinc-600"></i>
-          <span>Ingresa la URL del player y pulsa <strong>Probar Señal</strong>.</span>
+          <span>Ingresa la URL y pulsa <strong>Probar Señal</strong>.</span>
         </div>
       `;
-      setTesterStatus('Sin probar', 'bg-zinc-800 text-zinc-300', 'Verifica que el capturador responda con success:true y que el M3U8 reproduzca.');
+      setTesterStatus('Sin probar', 'bg-zinc-800 text-zinc-300', 'Listo para probar.');
     };
 
     window.testCurrentStream = async () => {
       const mode = document.getElementById('ch-source-mode').value;
-      const sourceUrl = stripCapturerPrefix(document.getElementById('ch-source-url').value);
+      const sourceUrl = (document.getElementById('ch-source-url').value || '').trim();
       const forcedType = document.getElementById('ch-type').value;
 
-      clearTimeout(testerTimeout);
       if (testerHls) { testerHls.destroy(); testerHls = null; }
       const wrapper = document.getElementById('tester-player-wrapper');
       wrapper.innerHTML = '';
 
       if (!sourceUrl) {
-        setTesterStatus('URL vacía', 'bg-amber-500/20 text-amber-300', 'Ingresa una URL base primero.');
+        setTesterStatus('URL vacía', 'bg-amber-500/20 text-amber-300', 'Ingresa una URL primero.');
         return;
       }
 
@@ -407,13 +437,17 @@
       let type = detectStreamType(sourceUrl, forcedType);
 
       if (mode === 'capturer') {
-        setTesterStatus('Capturando...', 'bg-indigo-500/20 text-indigo-300', 'Solicitando token fresco al capturador...', 'CAPTURADOR');
+        const cap = getSelectedCapturer();
+        if (!cap) {
+          setTesterStatus('Sin capturador', 'bg-red-500/20 text-red-300', 'Configura un capturador arriba.');
+          return;
+        }
+        setTesterStatus('Capturando...', 'bg-indigo-500/20 text-indigo-300', 'Solicitando token fresco...', 'CAPTURADOR');
         try {
-          const cap = getSelectedCapturer();
           const { streamUrl, data } = await fetchFreshCapturerUrl(sourceUrl, cap.baseUrl);
           playUrl = streamUrl;
           type = 'hls';
-          setTesterStatus('Token obtenido', 'bg-emerald-500/20 text-emerald-300', JSON.stringify(data, null, 2), 'HLS (TOKEN FRESCO)');
+          setTesterStatus('Token OK', 'bg-emerald-500/20 text-emerald-300', JSON.stringify(data, null, 2), 'HLS');
         } catch (err) {
           setTesterStatus('Error capturador', 'bg-red-500/20 text-red-300', err.message, 'CAPTURADOR');
           return;
@@ -431,9 +465,12 @@
           testerHls = new Hls({ enableWorker: true });
           testerHls.loadSource(playUrl);
           testerHls.attachMedia(video);
-          testerHls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+          testerHls.on(Hls.Events.MANIFEST_PARSED, () => {
+            video.play().catch(() => {});
+            if (mode !== 'capturer') setTesterStatus('HLS OK', 'bg-emerald-500/20 text-emerald-300', playUrl, 'HLS');
+          });
           testerHls.on(Hls.Events.ERROR, (_, d) => {
-            if (d.fatal) setTesterStatus('Fallo HLS', 'bg-red-500/20 text-red-300', 'Error fatal al reproducir el M3U8.', 'HLS');
+            if (d.fatal) setTesterStatus('Fallo HLS', 'bg-red-500/20 text-red-300', 'Error fatal al reproducir M3U8.', 'HLS');
           });
         } else {
           video.src = playUrl;
@@ -445,20 +482,18 @@
         iframe.allow = 'autoplay; fullscreen';
         iframe.allowFullscreen = true;
         wrapper.appendChild(iframe);
-        setTesterStatus('Frame cargado', 'bg-emerald-500/20 text-emerald-300', `Embed probado: ${playUrl}`, type.toUpperCase());
+        setTesterStatus('Frame cargado', 'bg-emerald-500/20 text-emerald-300', playUrl, type.toUpperCase());
       }
     };
 
-    ['ch-source-mode', 'ch-capturer-id', 'ch-source-url', 'ch-protect-nonsocial'].forEach(id => {
-      document.getElementById(id).addEventListener('input', updatePreviewText);
-      document.getElementById(id).addEventListener('change', updatePreviewText);
+    ['ch-source-mode', 'ch-capturer-id', 'ch-source-url'].forEach(id => {
+      document.getElementById(id).addEventListener('input', syncModeUI);
+      document.getElementById(id).addEventListener('change', syncModeUI);
     });
 
     function initAdminData() {
       onSnapshot(doc(db, 'settings', 'capturers'), (snap) => {
-        capturersCache = (snap.exists() && Array.isArray(snap.data().items) && snap.data().items.length)
-          ? snap.data().items
-          : [...DEFAULT_CAPTURERS];
+        capturersCache = (snap.exists() && Array.isArray(snap.data().items)) ? snap.data().items : [];
         renderCapturers();
       });
 
@@ -521,11 +556,9 @@
       e.preventDefault();
       const id = document.getElementById('edit-id').value;
       const mode = document.getElementById('ch-source-mode').value;
-      const sourceUrl = stripCapturerPrefix(document.getElementById('ch-source-url').value);
+      const sourceUrl = (document.getElementById('ch-source-url').value || '').trim();
       const cap = getSelectedCapturer();
-      const protectNonSocial = document.getElementById('ch-protect-nonsocial').checked;
 
-      // IMPORTANTE: nunca guardamos tokens ni URLs protegidas en el campo público `url`
       const payload = {
         name: document.getElementById('ch-name').value.trim(),
         category: document.getElementById('ch-category').value.trim(),
@@ -534,9 +567,9 @@
         logo: document.getElementById('ch-logo').value.trim(),
         sourceMode: mode,
         sourceUrl,
-        capturerId: mode === 'capturer' ? cap.id : '',
-        protectNonSocial: mode === 'shield' ? true : protectNonSocial,
-        url: (mode === 'direct' && !protectNonSocial) ? sourceUrl : ''
+        capturerId: mode === 'capturer' && cap ? cap.id : '',
+        // Conserva url para canales directos (.m3u8 / embeds) y la vacía solo si usa capturador
+        url: mode === 'direct' ? sourceUrl : ''
       };
 
       if (id) await updateDoc(doc(db, 'channels', id), payload);
@@ -552,17 +585,17 @@
       document.getElementById('edit-id').value = ch.id;
       document.getElementById('ch-name').value = ch.name || '';
       document.getElementById('ch-category').value = ch.category || '';
-      document.getElementById('ch-source-mode').value = ch.sourceMode || 'direct';
+      const inferredMode = ch.sourceMode === 'capturer' ? 'capturer' : 'direct';
+      document.getElementById('ch-source-mode').value = inferredMode;
       if (ch.capturerId) document.getElementById('ch-capturer-id').value = ch.capturerId;
       document.getElementById('ch-order').value = ch.order || 1;
       document.getElementById('ch-type').value = ch.type || 'auto';
       document.getElementById('ch-logo').value = ch.logo || '';
       document.getElementById('ch-source-url').value = ch.sourceUrl || ch.url || '';
-      document.getElementById('ch-protect-nonsocial').checked = ch.protectNonSocial !== false;
       document.getElementById('form-title').innerHTML = `<i class="fa-solid fa-pen"></i> Editando: ${ch.name}`;
       document.getElementById('save-ch-btn').textContent = 'Actualizar Canal';
       document.getElementById('cancel-edit-btn').classList.remove('hidden');
-      updatePreviewText();
+      syncModeUI();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -572,7 +605,7 @@
       document.getElementById('form-title').innerHTML = `<i class="fa-solid fa-plus-circle"></i> Agregar Nuevo Canal`;
       document.getElementById('save-ch-btn').textContent = 'Guardar Canal';
       document.getElementById('cancel-edit-btn').classList.add('hidden');
-      updatePreviewText();
+      syncModeUI();
     };
 
     window.deleteChannel = async (id) => {
@@ -583,7 +616,7 @@
       document.getElementById('ch-name').value = name;
       document.getElementById('ch-category').value = category;
       document.getElementById('ch-source-url').value = url;
-      updatePreviewText();
+      syncModeUI();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       if (confirm('Datos cargados. ¿Eliminar sugerencia?')) await deleteDoc(doc(db, 'suggestions', id));
     };
