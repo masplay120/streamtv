@@ -283,7 +283,6 @@
       <div id="ad-bottom" class="empty:hidden flex justify-center"></div>
     </div>
 
-    <!-- Columna Derecha: Lista de Canales -->
     <div class="lg:col-span-4 bg-zinc-900/85 border border-zinc-800 rounded-xl flex flex-col h-[460px] sm:h-[540px] lg:h-[640px]">
       <div class="p-3 border-b border-zinc-800 space-y-2">
         <div class="relative">
@@ -346,8 +345,6 @@
     import { collection, onSnapshot, addDoc, query, orderBy, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
     // ==========================================
-    // CAPTURADORES DE TOKEN (CONFIGURADOS EN ADMIN)
-    // ==========================================
     let capturersMap = new Map();
     const freshTokenCache = new Map(); // channelId -> { url, expiresAt }
 
@@ -384,9 +381,50 @@
         return { url: freshUrl, type: ch.type === 'auto' ? 'hls' : ch.type };
       }
 
-      // Canales .m3u8 directos, YouTube, Twitch, Dailymotion o embeds: reproducción directa
       return { url: sourceUrl, type: ch.type };
     }
+
+    // ==========================================
+    let screenWakeLock = null;
+
+    function notifyNativeKeepScreenOn(enabled) {
+      const bridges = [window.AndroidInterface, window.NativePlayer, window.StreamTVNative];
+      for (const b of bridges) {
+        if (!b) continue;
+        try {
+          if (typeof b.setKeepScreenOn === 'function') { b.setKeepScreenOn(Boolean(enabled)); return; }
+          if (enabled && typeof b.keepScreenOn === 'function') { b.keepScreenOn(true); return; }
+        } catch (e) {}
+      }
+    }
+
+    async function requestScreenWakeLock() {
+      notifyNativeKeepScreenOn(true);
+      if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+      try {
+        if (screenWakeLock && !screenWakeLock.released) return;
+        screenWakeLock = await navigator.wakeLock.request('screen');
+        screenWakeLock.addEventListener('release', () => {
+          screenWakeLock = null;
+        });
+      } catch (e) {}
+    }
+
+    async function releaseScreenWakeLock() {
+      notifyNativeKeepScreenOn(false);
+      try {
+        if (screenWakeLock && !screenWakeLock.released) {
+          await screenWakeLock.release();
+        }
+      } catch (e) {}
+      screenWakeLock = null;
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && currentChannelId && !manualPaused) {
+        requestScreenWakeLock();
+      }
+    });
 
     let allChannels = [];
     let filteredChannels = [];
@@ -414,13 +452,11 @@
     let wasInPiP = false;
     let pipRetryTimer = null;
 
-    // Estado táctil para deslizar canal y doble toque en pantalla completa
     let touchStartX = 0;
     let touchStartY = 0;
     let touchMoved = false;
     let lastTapTime = 0;
 
-    // Estado para prevenir recarga por "tirar para actualizar" en móvil y APK
     let ptrStartY = 0;
     let ptrLastY = 0;
 
@@ -472,6 +508,7 @@
       const bridge = window.AndroidInterface || window.NativePlayer || window.StreamTVNative;
       if (!bridge) return false;
       try {
+        requestScreenWakeLock();
         if (typeof bridge.playChannel === 'function') {
           bridge.playChannel(JSON.stringify({ id: channel.id, name: channel.name || '', url: resolvedUrl || channel.url || '', type: resolvedType || channel.type || 'auto', logo: channel.logo || '', isReconnect }));
           return true;
@@ -776,12 +813,14 @@
         reconnectAttempts = 0;
         hideOfflineState();
         hideLoadingState();
+        requestScreenWakeLock();
       } catch (err) {
         if (sessionToken !== playSessionToken) return;
         if (isApkOrStandalone) {
           video.muted = false;
           updateMuteIcon(false);
           hideLoadingState();
+          requestScreenWakeLock();
         } else {
           video.muted = true;
           updateMuteIcon(true);
@@ -791,6 +830,7 @@
             reconnectAttempts = 0;
             hideOfflineState();
             hideLoadingState();
+            requestScreenWakeLock();
           } catch (e2) {}
         }
       }
@@ -810,6 +850,7 @@
       if (!embedUrl) { showOfflineState(); return; }
 
       showLoadingState('Cargando señal...');
+      requestScreenWakeLock();
 
       const iframe = document.createElement('iframe');
       iframe.src = embedUrl;
@@ -828,6 +869,7 @@
         clearTimeout(signalTimeout);
         hideOfflineState();
         hideLoadingState();
+        requestScreenWakeLock();
       };
       iframe.onerror = () => {
         if (sessionToken !== playSessionToken) return;
@@ -920,6 +962,7 @@
         hideOfflineState();
         hideLoadingState();
         updatePlayPauseIcon(false);
+        requestScreenWakeLock();
       });
       video.addEventListener('play', () => {
         if (sessionToken !== playSessionToken) return;
@@ -927,6 +970,7 @@
         clearTimeout(signalTimeout);
         hideOfflineState();
         updatePlayPauseIcon(false);
+        requestScreenWakeLock();
       });
       video.addEventListener('pause', () => {
         if (sessionToken !== playSessionToken) return;
@@ -975,8 +1019,6 @@
     }
 
     // ==========================================
-    // FUNCIÓN PRINCIPAL DE REPRODUCCIÓN PROFESIONAL
-    // ==========================================
     window.playChannel = async (channelId, options = {}) => {
       const { isRecovery = false, preservePiP = false, sessionToken: forcedToken = null } = options;
       const ch = allChannels.find(c => c.id === channelId);
@@ -995,6 +1037,7 @@
 
       hideOfflineState();
       showLoadingState(isRecovery ? 'Reconectando señal...' : 'Cargando canal...');
+      requestScreenWakeLock();
 
       renderCurrentChannelMeta(ch);
       const overlayName = document.getElementById('overlay-channel-name');
@@ -1038,7 +1081,6 @@
         return;
       }
 
-      // --- INTERCEPTOR DAILYMOTION ---
       if (type === 'dailymotion') {
         let videoId = '';
         if (rawUrl.includes('/video/')) videoId = rawUrl.split('/video/')[1].split('?')[0].split('_')[0];
@@ -1078,7 +1120,6 @@
         }
       }
 
-      // --- REPRODUCTOR NATIVO DE YOUTUBE (API) ---
       if (type === 'youtube') {
         showLoadingState('Cargando YouTube...');
         
@@ -1121,6 +1162,7 @@
                 hideLoadingState();
                 event.target.playVideo();
                 updateMuteIcon(event.target.isMuted());
+                requestScreenWakeLock();
               },
               'onStateChange': (event) => {
                 if (sessionToken !== playSessionToken) return;
@@ -1128,6 +1170,7 @@
                   hideLoadingState();
                   hideOfflineState();
                   updatePlayPauseIcon(false);
+                  requestScreenWakeLock();
                 } else if (event.data === YT.PlayerState.PAUSED) {
                   updatePlayPauseIcon(true);
                 } else if (event.data === YT.PlayerState.BUFFERING) {
@@ -1302,15 +1345,26 @@
 
     window.togglePlayPause = () => {
       if (currentVideoEl) {
-        if (currentVideoEl.paused) { manualPaused = false; currentVideoEl.play().catch(() => {}); } 
-        else { manualPaused = true; clearPlaybackTimers(); hideLoadingState(); currentVideoEl.pause(); }
+        if (currentVideoEl.paused) {
+          manualPaused = false;
+          currentVideoEl.play().catch(() => {});
+          requestScreenWakeLock();
+        } else {
+          manualPaused = true;
+          clearPlaybackTimers();
+          hideLoadingState();
+          currentVideoEl.pause();
+          releaseScreenWakeLock();
+        }
       } else if (ytPlayerInstance && typeof ytPlayerInstance.getPlayerState === 'function') {
         if (ytPlayerInstance.getPlayerState() === 1) {
           manualPaused = true;
           ytPlayerInstance.pauseVideo();
+          releaseScreenWakeLock();
         } else {
           manualPaused = false;
           ytPlayerInstance.playVideo();
+          requestScreenWakeLock();
         }
       } else if (currentChannelId) {
         const ch = allChannels.find(c => c.id === currentChannelId);
@@ -1433,7 +1487,6 @@
       else layer.classList.add('controls-hidden');
     }
 
-    // Gestos táctiles en móvil / APK: deslizar horizontal para cambiar de canal + doble toque para salir de fullscreen
     const gestureSurface = document.getElementById('gesture-surface');
     const playerShell = document.getElementById('player-shell');
 
@@ -1538,7 +1591,6 @@
       }
     });
 
-    // Evita recarga accidental por "tirar para actualizar" en móvil y APK
     document.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       ptrStartY = e.touches[0].clientY;
@@ -1555,13 +1607,11 @@
       const listEl = document.getElementById('channel-list');
       const insideChannelList = listEl && listEl.contains(e.target);
 
-      // Si está dentro de la lista de canales y ya llegó al tope superior de la lista tirando hacia abajo
       if (insideChannelList && listEl.scrollTop <= 0 && pullingDown && e.cancelable) {
         e.preventDefault();
         return;
       }
 
-      // Si la página está en el tope superior y tira hacia abajo fuera de un contenedor desplazable
       if (!insideChannelList && window.scrollY <= 0 && (pullFromStart > 4 || pullingDown) && e.cancelable) {
         e.preventDefault();
       }
