@@ -346,7 +346,7 @@
 
     // ==========================================
     let capturersMap = new Map();
-    const freshTokenCache = new Map(); // channelId -> { url, expiresAt }
+    const freshTokenCache = new Map(); // channelId -> { url, expiresAt, source, proxyFallback }
 
     onSnapshot(doc(db, 'settings', 'capturers'), (snap) => {
       capturersMap = new Map();
@@ -355,34 +355,84 @@
       }
     });
 
+    // ==========================================
+    // CAMBIO 1 APLICADO: Prioriza direct_url (IP real) sobre url (proxy)
+    // y prueba múltiples capturadores en cascada si el principal falla.
+    // ==========================================
     async function resolvePlaybackSource(ch, { forceFresh = false } = {}) {
       const mode = ch.sourceMode || 'direct';
       const sourceUrl = (ch.sourceUrl || ch.url || '').trim();
 
       if (mode === 'capturer' && sourceUrl) {
-        const baseUrl = capturersMap.get(ch.capturerId);
-        if (!baseUrl) {
-          return { url: ch.url || sourceUrl, type: ch.type };
-        }
+        // 1. Caché: si aún no expira, devolverla (evita peticiones innecesarias)
         const cached = freshTokenCache.get(ch.id);
         if (!forceFresh && cached && cached.expiresAt > Date.now()) {
           return { url: cached.url, type: ch.type === 'auto' ? 'hls' : ch.type };
         }
-        const res = await fetch(`${baseUrl}${encodeURIComponent(sourceUrl)}`, { cache: 'no-store' });
-        const data = await res.json();
-        const freshUrl = data?.url || (Array.isArray(data?.all_urls) ? data.all_urls[0] : '');
-        if (!data?.success || !freshUrl) throw new Error('Token no disponible');
 
-        const expMatch = freshUrl.match(/wowzatokenendtime=(\d+)/i);
-        const expiresAt = expMatch
-          ? Math.max(Date.now() + 15000, Number(expMatch[1]) * 1000 - 30000)
-          : Date.now() + 120000;
-        freshTokenCache.set(ch.id, { url: freshUrl, expiresAt });
-        return { url: freshUrl, type: ch.type === 'auto' ? 'hls' : ch.type };
+        // 2. Construir lista de capturadores a probar: primero el asignado, luego los demás
+        const candidates = [];
+        if (ch.capturerId && capturersMap.has(ch.capturerId)) candidates.push(ch.capturerId);
+        for (const id of capturersMap.keys()) {
+          if (!candidates.includes(id)) candidates.push(id);
+        }
+
+        if (candidates.length === 0) {
+          return { url: sourceUrl, type: ch.type };
+        }
+
+        // 3. Probar cada capturador hasta que uno funcione
+        let lastError = null;
+        for (const capId of candidates) {
+          const baseUrl = capturersMap.get(capId);
+          if (!baseUrl) continue;
+
+          try {
+            const res = await fetch(`${baseUrl}${encodeURIComponent(sourceUrl)}`, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+
+            // 🎯 PRIORIDAD CORREGIDA: direct_url (IP real) > url (proxy) > all_urls[0]
+            const directUrl = (data?.direct_url || '').trim();
+            const proxyUrl  = (data?.url || (Array.isArray(data?.all_urls) ? data.all_urls[0] : '') || '').trim();
+            const chosen    = directUrl || proxyUrl;
+
+            if (!data?.success || !chosen) throw new Error(data?.error || 'Token no disponible');
+
+            // Expiración: wowza, token, expires, end, exp (soporta múltiples formatos)
+            const expMatch = chosen.match(/(?:wowzatokenendtime|expires|end|exp)=(\d{9,11})/i);
+            const expiresAt = expMatch
+              ? Math.max(Date.now() + 20000, Number(expMatch[1]) * 1000 - 60000)
+              : Date.now() + 120000;
+
+            // Guardar en caché con información de origen
+            freshTokenCache.set(ch.id, {
+              url: chosen,
+              expiresAt,
+              source: directUrl ? 'direct' : 'proxy',
+              proxyFallback: directUrl ? proxyUrl : null
+            });
+
+            return {
+              url: chosen,
+              type: ch.type === 'auto' ? 'hls' : ch.type,
+              isDirect: Boolean(directUrl),
+              proxyFallback: directUrl ? proxyUrl : null
+            };
+          } catch (e) {
+            lastError = e;
+            console.warn(`Capturador ${capId} falló:`, e.message);
+          }
+        }
+        throw lastError || new Error('Todos los capturadores fallaron');
       }
 
+      // Modo directo (m3u8 directo, youtube, etc.)
       return { url: sourceUrl, type: ch.type };
     }
+    // ==========================================
+    // FIN CAMBIO 1
+    // ==========================================
 
     // ==========================================
     let screenWakeLock = null;
