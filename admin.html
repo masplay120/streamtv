@@ -70,7 +70,7 @@
 
     <main class="max-w-7xl mx-auto p-6 space-y-8">
 
-      <!-- CAPTURADORES DE TOKEN (SOLO PLAYERS EMBED) -->
+      <!-- CAPTURADORES DE TOKEN -->
       <section class="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="font-bold text-base flex items-center gap-2 text-indigo-400">
@@ -191,6 +191,11 @@
               <span class="text-zinc-400 block mb-0.5">Tipo detectado / usado:</span>
               <span id="tester-detected-type" class="font-mono text-indigo-400">—</span>
             </div>
+            <!-- ✨ CAMBIO: nueva fila con info de fuente y expiración del token -->
+            <div id="tester-source-info" class="hidden">
+              <span class="text-zinc-400 block mb-0.5">Fuente / Token:</span>
+              <span id="tester-source-detail" class="font-mono text-emerald-400 break-all"></span>
+            </div>
             <div>
               <span class="text-zinc-400 block mb-0.5">Diagnóstico:</span>
               <pre id="tester-diag-text" class="text-zinc-300 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">Listo para probar.</pre>
@@ -262,6 +267,7 @@
     let capturersCache = [];
     let channelsCache = [];
     let testerHls = null;
+    let testerTimeout = null; // ✨ CAMBIO: timeout para capturas colgadas
 
     onAuthStateChanged(auth, (user) => {
       if (user) {
@@ -380,14 +386,41 @@
       resetCapturerForm();
     });
 
-    async function fetchFreshCapturerUrl(sourceUrl, baseUrl) {
+    // ================================================================
+    // ✨ CAMBIO 1: fetchCapturerData reemplaza a fetchFreshCapturerUrl
+    // Prioriza direct_url (IP real) sobre url (proxy), con timeout.
+    // ================================================================
+    async function fetchCapturerData(sourceUrl, baseUrl, timeoutMs = 15000) {
       const endpoint = `${baseUrl}${encodeURIComponent(sourceUrl)}`;
-      const res = await fetch(endpoint, { cache: 'no-store' });
-      const data = await res.json();
-      const streamUrl = data?.url || (Array.isArray(data?.all_urls) ? data.all_urls[0] : '');
-      if (!data?.success || !streamUrl) throw new Error('El capturador no devolvió URL m3u8 válida.');
-      return { streamUrl, data };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(endpoint, { cache: 'no-store', signal: controller.signal });
+        if (!res.ok) throw new Error(`El capturador respondió HTTP ${res.status}`);
+        const data = await res.json();
+
+        const directUrl = (data?.direct_url || '').trim();
+        const proxyUrl  = (data?.url || (Array.isArray(data?.all_urls) ? data.all_urls[0] : '') || '').trim();
+        const chosen    = directUrl || proxyUrl;
+
+        if (!data?.success || !chosen) {
+          throw new Error(data?.error || 'El capturador no devolvió URL m3u8 válida.');
+        }
+
+        // Calcular expiración del token (soporta wowza, token, expires, end, exp)
+        const expMatch = chosen.match(/(?:wowzatokenendtime|expires|end|exp)=(\d{9,11})/i);
+        let expiresIn = null;
+        if (expMatch) {
+          const seconds = Math.round((Number(expMatch[1]) * 1000 - Date.now()) / 1000);
+          expiresIn = seconds > 0 ? seconds : 0;
+        }
+
+        return { directUrl, proxyUrl, chosen, isDirect: Boolean(directUrl), expiresIn, data };
+      } finally {
+        clearTimeout(timer);
+      }
     }
+    // ================================================================
 
     function setTesterStatus(label, badgeClass, diagMessage, typeText = '—') {
       const badge = document.getElementById('tester-status-badge');
@@ -395,6 +428,19 @@
       badge.className = `px-2.5 py-0.5 rounded-full font-medium ${badgeClass}`;
       document.getElementById('tester-diag-text').textContent = diagMessage;
       document.getElementById('tester-detected-type').textContent = typeText;
+    }
+
+    // ✨ CAMBIO: muestra info de fuente y expiración en el probador
+    function setTesterSourceInfo({ isDirect, proxyUrl, expiresIn }) {
+      const wrap = document.getElementById('tester-source-info');
+      const detail = document.getElementById('tester-source-detail');
+      if (!wrap || !detail) return;
+      const parts = [];
+      parts.push(isDirect ? '🟢 DIRECTA (IP real del usuario)' : '🟡 PROXY (Cloudflare)');
+      if (expiresIn !== null) parts.push(`⏱️ Token expira en ~${Math.floor(expiresIn / 60)} min ${expiresIn % 60}s`);
+      if (!isDirect && proxyUrl) parts.push('⚠️ Sin direct_url: puede bloquearse con muchos usuarios');
+      detail.textContent = parts.join(' • ');
+      wrap.classList.remove('hidden');
     }
 
     function detectStreamType(url, forcedType) {
@@ -409,6 +455,8 @@
     }
 
     window.clearTester = () => {
+      clearTimeout(testerTimeout);
+      testerTimeout = null;
       if (testerHls) { testerHls.destroy(); testerHls = null; }
       document.getElementById('tester-player-wrapper').innerHTML = `
         <div class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 text-xs gap-2 p-4 text-center">
@@ -416,75 +464,165 @@
           <span>Ingresa la URL y pulsa <strong>Probar Señal</strong>.</span>
         </div>
       `;
+      document.getElementById('tester-source-info')?.classList.add('hidden');
       setTesterStatus('Sin probar', 'bg-zinc-800 text-zinc-300', 'Listo para probar.');
     };
+
+    // ================================================================
+    // ✨ CAMBIO 2: testCurrentStream mejorado.
+    // Prueba primero la URL DIRECTA. Si falla (CORS/red), prueba el
+    // PROXY automáticamente. Reporta cuál funcionó.
+    // ================================================================
+    function playHlsInTester(url, onOk, onFail) {
+      const wrapper = document.getElementById('tester-player-wrapper');
+      wrapper.innerHTML = '';
+      if (testerHls) { testerHls.destroy(); testerHls = null; }
+
+      const video = document.createElement('video');
+      video.controls = true;
+      video.autoplay = true;
+      video.playsInline = true;
+      wrapper.appendChild(video);
+
+      let settled = false;
+      const fail = (msg) => { if (!settled) { settled = true; onFail(msg); } };
+      const ok = () => { if (!settled) { settled = true; onOk(); } };
+
+      if (Hls.isSupported()) {
+        testerHls = new Hls({ enableWorker: true, manifestLoadingTimeOut: 10000, fragLoadingTimeOut: 12000 });
+        testerHls.loadSource(url);
+        testerHls.attachMedia(video);
+        testerHls.on(Hls.Events.MANIFEST_PARSED, () => {
+          video.play().catch(() => {});
+          ok();
+        });
+        testerHls.on(Hls.Events.ERROR, (_, d) => {
+          if (d.fatal) fail(d.details || 'error fatal HLS');
+        });
+        // Timeout de seguridad: si en 12s no hay manifiesto, es fallo
+        clearTimeout(testerTimeout);
+        testerTimeout = setTimeout(() => fail('timeout: sin respuesta del servidor'), 12000);
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = url;
+        video.addEventListener('loadeddata', ok, { once: true });
+        video.addEventListener('error', () => fail('error nativo de video'), { once: true });
+        clearTimeout(testerTimeout);
+        testerTimeout = setTimeout(() => fail('timeout'), 12000);
+      } else {
+        fail('HLS no soportado en este navegador');
+      }
+    }
 
     window.testCurrentStream = async () => {
       const mode = document.getElementById('ch-source-mode').value;
       const sourceUrl = (document.getElementById('ch-source-url').value || '').trim();
       const forcedType = document.getElementById('ch-type').value;
 
-      if (testerHls) { testerHls.destroy(); testerHls = null; }
-      const wrapper = document.getElementById('tester-player-wrapper');
-      wrapper.innerHTML = '';
+      clearTester();
 
       if (!sourceUrl) {
         setTesterStatus('URL vacía', 'bg-amber-500/20 text-amber-300', 'Ingresa una URL primero.');
         return;
       }
 
-      let playUrl = sourceUrl;
-      let type = detectStreamType(sourceUrl, forcedType);
-
-      if (mode === 'capturer') {
-        const cap = getSelectedCapturer();
-        if (!cap) {
-          setTesterStatus('Sin capturador', 'bg-red-500/20 text-red-300', 'Configura un capturador arriba.');
-          return;
+      // Modo DIRECTO (m3u8, youtube, twitch, iframe...)
+      if (mode !== 'capturer') {
+        const type = detectStreamType(sourceUrl, forcedType);
+        if (type === 'hls') {
+          setTesterStatus('Probando HLS...', 'bg-indigo-500/20 text-indigo-300', sourceUrl, 'HLS');
+          playHlsInTester(sourceUrl,
+            () => setTesterStatus('HLS OK', 'bg-emerald-500/20 text-emerald-300', sourceUrl, 'HLS'),
+            (msg) => setTesterStatus('Fallo HLS', 'bg-red-500/20 text-red-300', msg, 'HLS')
+          );
+        } else {
+          const wrapper = document.getElementById('tester-player-wrapper');
+          const iframe = document.createElement('iframe');
+          iframe.src = sourceUrl;
+          iframe.allow = 'autoplay; fullscreen';
+          iframe.allowFullscreen = true;
+          wrapper.appendChild(iframe);
+          setTesterStatus('Frame cargado', 'bg-emerald-500/20 text-zinc-300', sourceUrl, type.toUpperCase());
         }
-        setTesterStatus('Capturando...', 'bg-indigo-500/20 text-indigo-300', 'Solicitando token fresco...', 'CAPTURADOR');
-        try {
-          const { streamUrl, data } = await fetchFreshCapturerUrl(sourceUrl, cap.baseUrl);
-          playUrl = streamUrl;
-          type = 'hls';
-          setTesterStatus('Token OK', 'bg-emerald-500/20 text-emerald-300', JSON.stringify(data, null, 2), 'HLS');
-        } catch (err) {
-          setTesterStatus('Error capturador', 'bg-red-500/20 text-red-300', err.message, 'CAPTURADOR');
-          return;
-        }
+        return;
       }
 
-      if (type === 'hls') {
-        const video = document.createElement('video');
-        video.controls = true;
-        video.autoplay = true;
-        video.playsInline = true;
-        wrapper.appendChild(video);
+      // Modo CAPTURADOR
+      const cap = getSelectedCapturer();
+      if (!cap) {
+        setTesterStatus('Sin capturador', 'bg-red-500/20 text-red-300', 'Configura un capturador arriba.');
+        return;
+      }
 
-        if (Hls.isSupported()) {
-          testerHls = new Hls({ enableWorker: true });
-          testerHls.loadSource(playUrl);
-          testerHls.attachMedia(video);
-          testerHls.on(Hls.Events.MANIFEST_PARSED, () => {
-            video.play().catch(() => {});
-            if (mode !== 'capturer') setTesterStatus('HLS OK', 'bg-emerald-500/20 text-emerald-300', playUrl, 'HLS');
-          });
-          testerHls.on(Hls.Events.ERROR, (_, d) => {
-            if (d.fatal) setTesterStatus('Fallo HLS', 'bg-red-500/20 text-red-300', 'Error fatal al reproducir M3U8.', 'HLS');
-          });
-        } else {
-          video.src = playUrl;
-          video.play().catch(() => {});
-        }
+      setTesterStatus('Capturando...', 'bg-indigo-500/20 text-indigo-300', `Consultando: ${cap.name}`, 'CAPTURADOR');
+
+      let captured;
+      try {
+        captured = await fetchCapturerData(sourceUrl, cap.baseUrl);
+      } catch (err) {
+        setTesterStatus('Error capturador', 'bg-red-500/20 text-red-300', err.message, 'CAPTURADOR');
+        return;
+      }
+
+      setTesterSourceInfo(captured);
+
+      const diagLines = [
+        `Capturador: ${cap.name}`,
+        `direct_url: ${captured.directUrl || '(no disponible)'}`,
+        `proxy url : ${captured.proxyUrl || '(no disponible)'}`,
+        `SID       : ${captured.data?.sid || '(ninguno)'}`,
+        '',
+        'Verificando reproducción...'
+      ];
+      setTesterStatus('Probaré DIRECTA primero', 'bg-indigo-500/20 text-indigo-300', diagLines.join('\n'), 'HLS');
+
+      // 1) Si hay direct_url, probarla primero
+      if (captured.directUrl) {
+        playHlsInTester(captured.directUrl,
+          () => {
+            clearTimeout(testerTimeout);
+            setTesterStatus('✅ DIRECTA OK', 'bg-emerald-500/20 text-emerald-300',
+              diagLines.slice(0, 4).join('\n') + '\n\n🟢 La URL DIRECTA funciona. El index usará la IP real del usuario → sin bloqueos.',
+              'HLS DIRECTO');
+          },
+          (msg) => {
+            // 2) Si la directa falla, probar el proxy como respaldo
+            diagLines.push(`❌ Directa falló (${msg}). Probando proxy...`);
+            setTesterStatus('Probando PROXY...', 'bg-amber-500/20 text-amber-300', diagLines.join('\n'), 'HLS');
+
+            if (!captured.proxyUrl) {
+              setTesterStatus('❌ Falló todo', 'bg-red-500/20 text-red-300',
+                diagLines.join('\n') + '\n\nNo hay proxy de respaldo.', 'HLS');
+              return;
+            }
+
+            playHlsInTester(captured.proxyUrl,
+              () => {
+                clearTimeout(testerTimeout);
+                setTesterStatus('🟡 PROXY OK', 'bg-amber-500/20 text-amber-300',
+                  diagLines.join('\n') + '\n\n🟡 Solo funciona vía proxy. El index usará el proxy del Worker. Con muchos usuarios puede bloquearse por IP de Cloudflare.',
+                  'HLS PROXY');
+              },
+              (msg2) => {
+                setTesterStatus('❌ Falló todo', 'bg-red-500/20 text-red-300',
+                  diagLines.join('\n') + `\n\n❌ Proxy también falló (${msg2}).`, 'HLS');
+              }
+            );
+          }
+        );
       } else {
-        const iframe = document.createElement('iframe');
-        iframe.src = playUrl;
-        iframe.allow = 'autoplay; fullscreen';
-        iframe.allowFullscreen = true;
-        wrapper.appendChild(iframe);
-        setTesterStatus('Frame cargado', 'bg-emerald-500/20 text-emerald-300', playUrl, type.toUpperCase());
+        // Solo hay proxy
+        playHlsInTester(captured.proxyUrl,
+          () => setTesterStatus('🟡 PROXY OK', 'bg-amber-500/20 text-amber-300',
+            diagLines.join('\n') + '\n\n🟡 El capturador no devolvió direct_url. Se usará proxy.',
+            'HLS PROXY'),
+          (msg) => setTesterStatus('❌ Falló', 'bg-red-500/20 text-red-300',
+            diagLines.join('\n') + `\n\n${msg}`, 'HLS')
+        );
       }
     };
+    // ================================================================
+    // FIN CAMBIO 2
+    // ================================================================
 
     ['ch-source-mode', 'ch-capturer-id', 'ch-source-url'].forEach(id => {
       document.getElementById(id).addEventListener('input', syncModeUI);
@@ -568,7 +706,6 @@
         sourceMode: mode,
         sourceUrl,
         capturerId: mode === 'capturer' && cap ? cap.id : '',
-        // Conserva url para canales directos (.m3u8 / embeds) y la vacía solo si usa capturador
         url: mode === 'direct' ? sourceUrl : ''
       };
 
