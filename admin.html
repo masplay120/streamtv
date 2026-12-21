@@ -83,7 +83,7 @@
         <div class="grid grid-cols-1 md:grid-cols-12 gap-3 text-sm">
           <input type="hidden" id="cap-edit-id">
           <input type="text" id="cap-name" placeholder="Nombre (Ej: Worker Principal)" class="md:col-span-3 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
-          <input type="url" id="cap-base" placeholder="https://tu-worker.workers.dev/?url=" class="md:col-span-6 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 font-mono text-xs">
+          <input type="url" id="cap-base" placeholder="https://tu-worker.workers.dev/?url= o ?canal=" class="md:col-span-6 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 font-mono text-xs">
           <button type="button" id="btn-save-capturer" class="md:col-span-3 bg-indigo-600 hover:bg-indigo-500 rounded-lg px-4 py-2 font-medium">
             Agregar Capturador
           </button>
@@ -191,7 +191,6 @@
               <span class="text-zinc-400 block mb-0.5">Tipo detectado / usado:</span>
               <span id="tester-detected-type" class="font-mono text-indigo-400">—</span>
             </div>
-            <!-- ✨ CAMBIO: nueva fila con info de fuente y expiración del token -->
             <div id="tester-source-info" class="hidden">
               <span class="text-zinc-400 block mb-0.5">Fuente / Token:</span>
               <span id="tester-source-detail" class="font-mono text-emerald-400 break-all"></span>
@@ -267,7 +266,7 @@
     let capturersCache = [];
     let channelsCache = [];
     let testerHls = null;
-    let testerTimeout = null; // ✨ CAMBIO: timeout para capturas colgadas
+    let testerTimeout = null;
 
     onAuthStateChanged(auth, (user) => {
       if (user) {
@@ -298,20 +297,32 @@
       return capturersCache.find(c => c.id === id) || capturersCache[0] || null;
     }
 
+    // ✨ CAMBIO 1: syncModeUI detecta ?canal= y ajusta el preview
     function syncModeUI() {
       const mode = document.getElementById('ch-source-mode').value;
       const capWrap = document.getElementById('capturer-select-wrap');
       const label = document.getElementById('ch-url-label');
       const preview = document.getElementById('ch-endpoint-preview');
       const rawUrl = (document.getElementById('ch-source-url').value || '').trim();
+      const cap = getSelectedCapturer();
 
       if (mode === 'capturer') {
         capWrap.classList.remove('hidden');
-        label.textContent = 'URL del player embed a capturar *';
-        const cap = getSelectedCapturer();
-        preview.textContent = cap
-          ? `Consultará al cargar: ${cap.baseUrl}${encodeURIComponent(rawUrl)}`
-          : 'Agrega o selecciona un capturador arriba.';
+        label.textContent = cap && cap.baseUrl.includes('?canal=')
+          ? 'Nombre del canal (Ej: eltrece, espn2) *'
+          : 'URL del player embed a capturar *';
+        
+        if (cap) {
+          if (cap.baseUrl.includes('?canal=')) {
+            // Worker especializado: sourceUrl es solo el nombre del canal
+            preview.textContent = `Consultará al cargar: ${cap.baseUrl}${rawUrl}`;
+          } else {
+            // Worker genérico: sourceUrl es URL completa
+            preview.textContent = `Consultará al cargar: ${cap.baseUrl}${encodeURIComponent(rawUrl)}`;
+          }
+        } else {
+          preview.textContent = 'Agrega o selecciona un capturador arriba.';
+        }
       } else {
         capWrap.classList.add('hidden');
         label.textContent = 'URL del stream (.m3u8 / embed / YouTube / Twitch) *';
@@ -370,14 +381,18 @@
 
     document.getElementById('btn-cancel-capturer').addEventListener('click', resetCapturerForm);
 
+    // ✨ CAMBIO 2: btn-save-capturer acepta ?canal= sin forzar ?url=
     document.getElementById('btn-save-capturer').addEventListener('click', async () => {
       const editId = document.getElementById('cap-edit-id').value;
       const name = document.getElementById('cap-name').value.trim();
       let baseUrl = document.getElementById('cap-base').value.trim();
       if (!name || !baseUrl) return alert('Completa nombre y URL del capturador.');
-      if (!baseUrl.includes('?url=') && !baseUrl.endsWith('=')) {
+      
+      // Solo agregar ?url= si NO tiene ?canal= ni termina en =
+      if (!baseUrl.includes('?canal=') && !baseUrl.includes('?url=') && !baseUrl.endsWith('=')) {
         baseUrl += baseUrl.includes('?') ? '&url=' : '?url=';
       }
+      
       const id = editId || (name.toLowerCase().replace(/[^a-z0-9]+/g, '_') + '_' + Date.now().toString().slice(-4));
       const next = editId
         ? capturersCache.map(c => c.id === editId ? { id, name, baseUrl } : c)
@@ -386,12 +401,17 @@
       resetCapturerForm();
     });
 
-    // ================================================================
-    // ✨ CAMBIO 1: fetchCapturerData reemplaza a fetchFreshCapturerUrl
-    // Prioriza direct_url (IP real) sobre url (proxy), con timeout.
-    // ================================================================
+    // ✨ CAMBIO 3: fetchCapturerData detecta ?canal= y NO usa encodeURIComponent
     async function fetchCapturerData(sourceUrl, baseUrl, timeoutMs = 15000) {
-      const endpoint = `${baseUrl}${encodeURIComponent(sourceUrl)}`;
+      let endpoint;
+      if (baseUrl.includes('?canal=')) {
+        // Worker especializado: sourceUrl es solo el nombre del canal (ej: "eltrece")
+        endpoint = `${baseUrl}${sourceUrl}`;
+      } else {
+        // Workers genéricos: sourceUrl es URL completa
+        endpoint = `${baseUrl}${encodeURIComponent(sourceUrl)}`;
+      }
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -407,7 +427,6 @@
           throw new Error(data?.error || 'El capturador no devolvió URL m3u8 válida.');
         }
 
-        // Calcular expiración del token (soporta wowza, token, expires, end, exp)
         const expMatch = chosen.match(/(?:wowzatokenendtime|expires|end|exp)=(\d{9,11})/i);
         let expiresIn = null;
         if (expMatch) {
@@ -420,7 +439,6 @@
         clearTimeout(timer);
       }
     }
-    // ================================================================
 
     function setTesterStatus(label, badgeClass, diagMessage, typeText = '—') {
       const badge = document.getElementById('tester-status-badge');
@@ -430,7 +448,6 @@
       document.getElementById('tester-detected-type').textContent = typeText;
     }
 
-    // ✨ CAMBIO: muestra info de fuente y expiración en el probador
     function setTesterSourceInfo({ isDirect, proxyUrl, expiresIn }) {
       const wrap = document.getElementById('tester-source-info');
       const detail = document.getElementById('tester-source-detail');
@@ -468,11 +485,6 @@
       setTesterStatus('Sin probar', 'bg-zinc-800 text-zinc-300', 'Listo para probar.');
     };
 
-    // ================================================================
-    // ✨ CAMBIO 2: testCurrentStream mejorado.
-    // Prueba primero la URL DIRECTA. Si falla (CORS/red), prueba el
-    // PROXY automáticamente. Reporta cuál funcionó.
-    // ================================================================
     function playHlsInTester(url, onOk, onFail) {
       const wrapper = document.getElementById('tester-player-wrapper');
       wrapper.innerHTML = '';
@@ -499,7 +511,6 @@
         testerHls.on(Hls.Events.ERROR, (_, d) => {
           if (d.fatal) fail(d.details || 'error fatal HLS');
         });
-        // Timeout de seguridad: si en 12s no hay manifiesto, es fallo
         clearTimeout(testerTimeout);
         testerTimeout = setTimeout(() => fail('timeout: sin respuesta del servidor'), 12000);
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -525,7 +536,6 @@
         return;
       }
 
-      // Modo DIRECTO (m3u8, youtube, twitch, iframe...)
       if (mode !== 'capturer') {
         const type = detectStreamType(sourceUrl, forcedType);
         if (type === 'hls') {
@@ -546,7 +556,6 @@
         return;
       }
 
-      // Modo CAPTURADOR
       const cap = getSelectedCapturer();
       if (!cap) {
         setTesterStatus('Sin capturador', 'bg-red-500/20 text-red-300', 'Configura un capturador arriba.');
@@ -575,7 +584,6 @@
       ];
       setTesterStatus('Probaré DIRECTA primero', 'bg-indigo-500/20 text-indigo-300', diagLines.join('\n'), 'HLS');
 
-      // 1) Si hay direct_url, probarla primero
       if (captured.directUrl) {
         playHlsInTester(captured.directUrl,
           () => {
@@ -585,7 +593,6 @@
               'HLS DIRECTO');
           },
           (msg) => {
-            // 2) Si la directa falla, probar el proxy como respaldo
             diagLines.push(`❌ Directa falló (${msg}). Probando proxy...`);
             setTesterStatus('Probando PROXY...', 'bg-amber-500/20 text-amber-300', diagLines.join('\n'), 'HLS');
 
@@ -610,7 +617,6 @@
           }
         );
       } else {
-        // Solo hay proxy
         playHlsInTester(captured.proxyUrl,
           () => setTesterStatus('🟡 PROXY OK', 'bg-amber-500/20 text-amber-300',
             diagLines.join('\n') + '\n\n🟡 El capturador no devolvió direct_url. Se usará proxy.',
@@ -620,9 +626,6 @@
         );
       }
     };
-    // ================================================================
-    // FIN CAMBIO 2
-    // ================================================================
 
     ['ch-source-mode', 'ch-capturer-id', 'ch-source-url'].forEach(id => {
       document.getElementById(id).addEventListener('input', syncModeUI);
