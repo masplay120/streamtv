@@ -4,13 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>StreamTV Live | Televisión en Vivo</title>
-
+  
+  <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Motores de Reproducción Profesionales -->
   <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.9/shaka-player.compiled.min.js"></script>
+  
+  <!-- API de YouTube para control programático (sin saltar a la app) -->
   <script src="https://www.youtube.com/iframe_api"></script>
+  
+  <!-- Iconos -->
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
-
+  
   <style>
     * { -webkit-tap-highlight-color: transparent; }
     html,
@@ -61,6 +68,7 @@
     video::-webkit-media-controls { display: none !important; }
     video::-webkit-media-controls-enclosure { display: none !important; }
 
+    /* Fullscreen estable en Móvil, APK, PC y Android TV */
     #player-shell:fullscreen,
     #player-shell:-webkit-full-screen {
       width: 100vw !important;
@@ -92,11 +100,18 @@
       object-fit: contain;
     }
 
-    .controls-fade { transition: opacity 0.22s ease; }
-    .controls-hidden { opacity: 0 !important; pointer-events: none !important; }
+    .controls-fade {
+      transition: opacity 0.22s ease;
+    }
+    .controls-hidden {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
 
     #volume-hud,
-    #swipe-hint-toast { transition: opacity 0.25s ease, transform 0.25s ease; }
+    #swipe-hint-toast {
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
 
     .tv-focusable:focus,
     button:focus-visible,
@@ -118,6 +133,7 @@
 </head>
 <body oncontextmenu="return false;">
 
+  <!-- Barra Superior -->
   <header class="bg-zinc-950/95 backdrop-blur-md border-b border-zinc-800 sticky top-0 z-40 px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2">
     <div class="flex items-center gap-2.5 min-w-0">
       <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/30 shrink-0">
@@ -140,10 +156,13 @@
     </button>
   </header>
 
+  <!-- Publicidad Superior -->
   <div id="ad-top" class="tv-container mx-auto px-3 sm:px-5 pt-2.5 empty:hidden flex justify-center"></div>
 
+  <!-- Contenido Principal -->
   <main id="main-layout" class="tv-container mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
 
+    <!-- Columna Izquierda -->
     <div class="lg:col-span-8 flex flex-col gap-3 sm:gap-4">
 
       <div id="player-shell" class="rounded-xl overflow-hidden border border-zinc-800 shadow-2xl bg-black relative group select-none">
@@ -153,8 +172,10 @@
           </div>
         </div>
 
+        <!-- Capa gestual táctil para deslizar canal y doble toque en fullscreen -->
         <div id="gesture-surface" class="absolute inset-0 z-25 touch-pan-y"></div>
 
+        <!-- Aviso de 6 segundos al entrar a pantalla completa en móvil / APK -->
         <div id="swipe-hint-toast" class="hidden pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-xs">
           <div class="bg-zinc-950/90 border border-indigo-500/40 text-zinc-100 px-3.5 py-2 rounded-full shadow-2xl flex items-center justify-center gap-2 text-xs font-medium backdrop-blur-md">
             <i class="fa-solid fa-arrows-left-right text-indigo-400"></i>
@@ -162,6 +183,7 @@
           </div>
         </div>
 
+        <!-- Indicador de carga discreto -->
         <div id="loading-overlay" class="hidden pointer-events-none absolute inset-0 z-20 bg-black/55 backdrop-blur-[2px] flex-col items-center justify-center text-center p-4 transition-opacity">
           <div class="bg-zinc-950/90 border border-white/10 px-4 py-3 rounded-xl shadow-xl flex items-center gap-3">
             <i class="fa-solid fa-circle-notch fa-spin text-lg text-indigo-400"></i>
@@ -169,6 +191,7 @@
           </div>
         </div>
 
+        <!-- Aviso de falta de señal -->
         <div id="offline-overlay" class="hidden absolute inset-0 z-20 signal-lost-bg flex-col items-center justify-center text-center p-6">
           <div class="max-w-sm bg-zinc-950/90 border border-white/10 rounded-2xl px-5 py-5 shadow-2xl flex flex-col items-center gap-2.5">
             <div class="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-300">
@@ -180,6 +203,7 @@
           </div>
         </div>
 
+        <!-- Overlay de volumen físico -->
         <div id="volume-hud" class="hidden pointer-events-none absolute inset-0 z-40 items-center justify-center">
           <div class="bg-zinc-950/90 border border-white/15 px-5 py-4 rounded-2xl shadow-2xl flex flex-col items-center gap-2 min-w-[130px]">
             <i id="volume-hud-icon" class="fa-solid fa-volume-high text-2xl text-indigo-400"></i>
@@ -190,6 +214,7 @@
           </div>
         </div>
 
+        <!-- Controles superpuestos -->
         <div id="custom-controls-layer" class="controls-fade absolute inset-0 z-30 pointer-events-none flex flex-col justify-between bg-gradient-to-b from-black/80 via-transparent to-black/90 p-2.5 sm:p-4">
 
           <div class="flex items-center justify-between gap-2 pointer-events-auto">
@@ -245,6 +270,7 @@
         </div>
       </div>
 
+      <!-- Info del canal -->
       <div class="bg-zinc-900/85 border border-zinc-800 rounded-xl p-3 sm:p-4 flex items-center gap-3">
         <img id="current-logo" src="" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0 hidden">
         <div class="min-w-0 flex-1 space-y-1.5">
@@ -253,6 +279,7 @@
         </div>
       </div>
 
+      <!-- Publicidad Inferior -->
       <div id="ad-bottom" class="empty:hidden flex justify-center"></div>
     </div>
 
@@ -279,11 +306,12 @@
         </div>
       </div>
 
-      <div id="channel-list" class="flex-1 overflow-y-auto"></div>
+      <div id="channel-list" class="flex-1 overflow-y-auto divide-y divide-zinc-800/60"></div>
     </div>
 
   </main>
 
+  <!-- Modal Sugerir Canal -->
   <div id="suggest-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
     <div class="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl">
       <div class="flex justify-between items-center mb-4">
@@ -316,8 +344,11 @@
     import { db } from './firebase-config.js';
     import { collection, onSnapshot, addDoc, query, orderBy, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+    // ==========================================
+    // CAPTURADORES + CACHÉ CON FAILOVER A PROXY
+    // ==========================================
     let capturersMap = new Map();
-    const freshTokenCache = new Map();
+    const freshTokenCache = new Map(); // channelId -> { url, expiresAt, proxyFallback }
 
     onSnapshot(doc(db, 'settings', 'capturers'), (snap) => {
       capturersMap = new Map();
@@ -385,6 +416,7 @@
             };
           } catch (e) {
             lastError = e;
+            console.warn(`Capturador ${capId} falló:`, e.message);
           }
         }
         throw lastError || new Error('Todos los capturadores fallaron');
@@ -393,39 +425,9 @@
       return { url: sourceUrl, proxyUrl: '', type: ch.type };
     }
 
-    async function resolveWorkerRedirectIfNeeded(rawUrl, declaredType) {
-      const lower = rawUrl.toLowerCase();
-      const isKnownEmbed = lower.includes('youtube.com') || lower.includes('youtu.be') || lower.includes('twitch.tv') || lower.includes('dailymotion.com') || lower.includes('dai.ly');
-      if (isKnownEmbed || declaredType === 'youtube' || declaredType === 'twitch' || declaredType === 'dailymotion' || declaredType === 'iframe') {
-        return { url: rawUrl, type: declaredType };
-      }
-
-      const isWorkerLike = lower.includes('.workers.dev') && !lower.includes('.m3u8');
-      if (!isWorkerLike && declaredType !== 'hls') {
-        return { url: rawUrl, type: declaredType };
-      }
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
-      try {
-        const res = await fetch(rawUrl, { cache: 'no-store', redirect: 'follow', signal: controller.signal });
-        if (res.url && res.url !== rawUrl) {
-          return { url: res.url, type: res.url.toLowerCase().includes('.m3u8') ? 'hls' : (declaredType === 'auto' ? 'hls' : declaredType) };
-        }
-        const text = await res.text();
-        const trimmed = (text || '').trim();
-        if (trimmed.startsWith('#EXTM3U')) {
-          const blob = new Blob([trimmed], { type: 'application/vnd.apple.mpegurl' });
-          return { url: URL.createObjectURL(blob), type: 'hls' };
-        }
-      } catch (_) {
-      } finally {
-        clearTimeout(timer);
-      }
-
-      return { url: rawUrl, type: declaredType === 'auto' && isWorkerLike ? 'hls' : declaredType };
-    }
-
+    // ==========================================
+    // WAKE LOCK / MANTENER PANTALLA ENCENDIDA
+    // ==========================================
     let screenWakeLock = null;
 
     function notifyNativeKeepScreenOn(enabled) {
@@ -445,14 +447,18 @@
       try {
         if (screenWakeLock && !screenWakeLock.released) return;
         screenWakeLock = await navigator.wakeLock.request('screen');
-        screenWakeLock.addEventListener('release', () => { screenWakeLock = null; });
+        screenWakeLock.addEventListener('release', () => {
+          screenWakeLock = null;
+        });
       } catch (e) {}
     }
 
     async function releaseScreenWakeLock() {
       notifyNativeKeepScreenOn(false);
       try {
-        if (screenWakeLock && !screenWakeLock.released) await screenWakeLock.release();
+        if (screenWakeLock && !screenWakeLock.released) {
+          await screenWakeLock.release();
+        }
       } catch (e) {}
       screenWakeLock = null;
     }
@@ -530,7 +536,9 @@
       if (!toast) return;
       toast.classList.remove('hidden');
       clearTimeout(swipeHintTimer);
-      swipeHintTimer = setTimeout(() => { toast.classList.add('hidden'); }, 6000);
+      swipeHintTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 6000);
     }
 
     function hideSwipeHint() {
@@ -565,21 +573,6 @@
         return { country: cleaned[0], categories: [...new Set(cleaned.slice(1))] };
       }
       return { country: '', categories: [...new Set(cleaned)] };
-    }
-
-    function getFirstNameToken(name) {
-      const cleaned = String(name || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, ' ')
-        .trim();
-      if (!cleaned) return '';
-      return cleaned.split(/\s+/)[0];
-    }
-
-    function normalizeChannelGroupKey(name) {
-      return getFirstNameToken(name);
     }
 
     function showLoadingState(message = 'Cargando señal...') {
@@ -620,6 +613,7 @@
         try { ytPlayerInstance.destroy(); } catch (e) {}
         ytPlayerInstance = null;
       }
+
       if (hlsInstance) {
         try { hlsInstance.stopLoad(); hlsInstance.detachMedia(); hlsInstance.destroy(); } catch (e) {}
         hlsInstance = null;
@@ -638,10 +632,6 @@
       if (currentIframeEl) {
         try { currentIframeEl.src = 'about:blank'; } catch (e) {}
         currentIframeEl = null;
-      }
-      if (currentResolvedUrl && currentResolvedUrl.startsWith('blob:')) {
-        try { URL.revokeObjectURL(currentResolvedUrl); } catch (e) {}
-        currentResolvedUrl = '';
       }
       const wrapper = document.getElementById('player-wrapper');
       if (wrapper) wrapper.innerHTML = '';
@@ -707,8 +697,8 @@
 
       if (isVolUp || isVolDown || isVolMute) {
         if (currentVideoEl) {
-          if (isVolUp) { currentVideoEl.muted = false; currentVideoEl.volume = Math.min(1, Number((currentVideoEl.volume + 0.1).toFixed(2))); }
-          else if (isVolDown) { currentVideoEl.volume = Math.max(0, Number((currentVideoEl.volume - 0.1).toFixed(2))); if (currentVideoEl.volume === 0) currentVideoEl.muted = true; }
+          if (isVolUp) { currentVideoEl.muted = false; currentVideoEl.volume = Math.min(1, Number((currentVideoEl.volume + 0.1).toFixed(2))); } 
+          else if (isVolDown) { currentVideoEl.volume = Math.max(0, Number((currentVideoEl.volume - 0.1).toFixed(2))); if (currentVideoEl.volume === 0) currentVideoEl.muted = true; } 
           else if (isVolMute) { currentVideoEl.muted = !currentVideoEl.muted; }
           physicalVolumeLevel = currentVideoEl.volume;
           triggerVolumeHud(currentVideoEl.volume, currentVideoEl.muted);
@@ -722,12 +712,12 @@
 
       if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
         const isFs = isCurrentlyFullscreen();
-        if (['ArrowUp', 'ArrowRight', 'ChannelUp', 'MediaTrackNext'].includes(e.key)) { e.preventDefault(); nextChannel(); }
-        else if (['ArrowDown', 'ArrowLeft', 'ChannelDown', 'MediaTrackPrevious'].includes(e.key)) { e.preventDefault(); prevChannel(); }
-        else if (e.key === 'MediaPlayPause' || e.key === ' ') { e.preventDefault(); togglePlayPause(); }
-        else if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); }
-        else if (e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); }
-        else if (e.key === 'Escape' && isFs) { toggleFullscreen(); }
+        if (['ArrowUp', 'ArrowRight', 'ChannelUp', 'MediaTrackNext'].includes(e.key)) { e.preventDefault(); nextChannel(); } 
+        else if (['ArrowDown', 'ArrowLeft', 'ChannelDown', 'MediaTrackPrevious'].includes(e.key)) { e.preventDefault(); prevChannel(); } 
+        else if (e.key === 'MediaPlayPause' || e.key === ' ') { e.preventDefault(); togglePlayPause(); } 
+        else if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); } 
+        else if (e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); } 
+        else if (e.key === 'Escape' && isFs) { toggleFullscreen(); } 
         else { showControlsTemporarily(); }
       }
     });
@@ -822,51 +812,13 @@
       metaEl.innerHTML = pills.join('');
     }
 
-    function buildGroupedChannelList(channels) {
-      const groupOrder = [];
-      const groupsMap = new Map();
-
-      channels.forEach((ch) => {
-        const key = normalizeChannelGroupKey(ch.name) || String(ch.id);
-        const firstRawWord = String(ch.name || '').trim().split(/\s+/)[0] || 'Canal';
-        if (!groupsMap.has(key)) {
-          const group = { key, title: firstRawWord.toUpperCase(), minOrder: Number(ch.order) || 999, items: [] };
-          groupsMap.set(key, group);
-          groupOrder.push(group);
-        } else {
-          const existing = groupsMap.get(key);
-          const ord = Number(ch.order) || 999;
-          if (ord < existing.minOrder) existing.minOrder = ord;
-        }
-        groupsMap.get(key).items.push(ch);
-      });
-
-      groupOrder.sort((a, b) => a.minOrder - b.minOrder || a.title.localeCompare(b.title, 'es'));
-
-      const orderedFlat = [];
-      const renderedGroups = groupOrder.map((group) => {
-        group.items.sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999));
-        const entries = group.items.map((ch, idx) => {
-          const entry = { ch, variantIndex: idx + 1, variantTotal: group.items.length };
-          orderedFlat.push(entry);
-          return entry;
-        });
-        return { ...group, entries };
-      });
-
-      return { orderedFlat, renderedGroups };
-    }
-
     function filterAndRenderChannels() {
       const term = document.getElementById('search-input').value.toLowerCase();
-      const baseFiltered = allChannels.filter(ch => {
+      filteredChannels = allChannels.filter(ch => {
         const country = ch.countryName || '';
         const cats = ch.categoriesList || [];
         return (activeCountry === 'Todos' || country === activeCountry) && (activeCategory === 'Todos' || cats.includes(activeCategory)) && (ch.name || '').toLowerCase().includes(term);
       });
-
-      const { orderedFlat, renderedGroups } = buildGroupedChannelList(baseFiltered);
-      filteredChannels = orderedFlat.map(entry => entry.ch);
 
       const listEl = document.getElementById('channel-list');
       if (filteredChannels.length === 0) {
@@ -874,43 +826,23 @@
         return;
       }
 
-      let runningNumber = 0;
-      listEl.innerHTML = renderedGroups.map((group) => {
-        const isMulti = group.entries.length > 1;
-        const headerHtml = isMulti
-          ? `<div class="px-3 py-1.5 bg-zinc-950/90 border-y border-zinc-800/80 flex items-center justify-between text-[11px] text-indigo-300 font-semibold sticky top-0 z-10">
-               <span class="truncate">${group.title}</span>
-               <span class="text-zinc-400 font-normal">${group.entries.length} señales</span>
-             </div>`
-          : '';
-
-        const rowsHtml = group.entries.map(({ ch, variantIndex, variantTotal }) => {
-          runningNumber += 1;
-          const cats = ch.categoriesList || [];
-          const countryTag = ch.countryName ? `<span class="text-[10px] bg-indigo-950/80 text-indigo-300 border border-indigo-700/60 px-1.5 py-0.5 rounded-md whitespace-nowrap">${ch.countryName}</span>` : '';
-          const badgesHtml = cats.map(c => `<span class="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">${c}</span>`).join('');
-          const variantBadge = variantTotal > 1
-            ? `<span class="text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded-md whitespace-nowrap">Señal ${variantIndex}</span>`
-            : '';
-
-          return `
-            <div tabindex="0" onclick="playChannel('${ch.id}')" onkeydown="if(event.key==='Enter'){playChannel('${ch.id}')}" class="tv-focusable flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-zinc-800/60 border-b border-zinc-800/60 transition ${ch.id === currentChannelId ? 'channel-active' : ''}">
-              <span class="text-xs font-mono text-zinc-500 w-5 text-right">${runningNumber}</span>
-              <img src="${ch.logo || 'https://via.placeholder.com/40/18181b/6366f1?text=TV'}" loading="lazy" class="w-10 h-10 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0">
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <h4 class="text-sm font-medium text-zinc-100 truncate">${ch.name}</h4>
-                  ${variantBadge}
-                  ${countryTag}
-                  ${badgesHtml}
-                </div>
+      listEl.innerHTML = filteredChannels.map((ch, idx) => {
+        const cats = ch.categoriesList || [];
+        const countryTag = ch.countryName ? `<span class="text-[10px] bg-indigo-950/80 text-indigo-300 border border-indigo-700/60 px-1.5 py-0.5 rounded-md whitespace-nowrap">${ch.countryName}</span>` : '';
+        const badgesHtml = cats.map(c => `<span class="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">${c}</span>`).join('');
+        return `
+          <div tabindex="0" onclick="playChannel('${ch.id}')" onkeydown="if(event.key==='Enter'){playChannel('${ch.id}')}" class="tv-focusable flex items-center gap-3 p-3 cursor-pointer hover:bg-zinc-800/60 transition ${ch.id === currentChannelId ? 'channel-active' : ''}">
+            <span class="text-xs font-mono text-zinc-500 w-5 text-right">${idx + 1}</span>
+            <img src="${ch.logo || 'https://via.placeholder.com/40/18181b/6366f1?text=TV'}" loading="lazy" class="w-10 h-10 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <h4 class="text-sm font-medium text-zinc-100 truncate">${ch.name}</h4>
+                ${countryTag} ${badgesHtml}
               </div>
-              ${ch.id === currentChannelId ? '<i class="fa-solid fa-volume-high text-indigo-400 text-xs animate-pulse"></i>' : ''}
             </div>
-          `;
-        }).join('');
-
-        return `<div class="${isMulti ? 'bg-zinc-950/35' : ''}">${headerHtml}${rowsHtml}</div>`;
+            ${ch.id === currentChannelId ? '<i class="fa-solid fa-volume-high text-indigo-400 text-xs animate-pulse"></i>' : ''}
+          </div>
+        `;
       }).join('');
     }
 
@@ -1115,15 +1047,23 @@
         }
       };
 
-      if (video.readyState >= 1) { await requestNow(); }
+      if (video.readyState >= 1) { await requestNow(); } 
       else { video.addEventListener('loadedmetadata', requestNow, { once: true }); pipRetryTimer = setTimeout(() => { wasInPiP = false; }, 4500); }
     }
 
     function ensureYouTubeAPI(callback) {
-      if (typeof YT !== 'undefined' && YT.Player) callback();
-      else window.onYouTubeIframeAPIReady = () => callback();
+      if (typeof YT !== 'undefined' && YT.Player) {
+        callback();
+      } else {
+        window.onYouTubeIframeAPIReady = () => {
+          callback();
+        };
+      }
     }
 
+    // ==========================================
+    // REPRODUCCIÓN PRINCIPAL CON FAILOVER A PROXY
+    // ==========================================
     window.playChannel = async (channelId, options = {}) => {
       const { isRecovery = false, preservePiP = false, sessionToken: forcedToken = null } = options;
       const ch = allChannels.find(c => c.id === channelId);
@@ -1190,11 +1130,7 @@
         return true;
       };
 
-      const preResolved = await resolveWorkerRedirectIfNeeded(rawUrl, resolved.type || ch.type || 'auto');
-      if (sessionToken !== playSessionToken) return;
-      rawUrl = preResolved.url;
-
-      let type = detectStreamType(rawUrl, preResolved.type);
+      let type = detectStreamType(rawUrl, resolved.type);
       currentResolvedUrl = rawUrl;
       currentResolvedType = type;
 
@@ -1244,13 +1180,17 @@
 
       if (type === 'youtube') {
         showLoadingState('Cargando YouTube...');
+        
         let videoId = '';
         if (rawUrl.includes('v=')) videoId = rawUrl.split('v=')[1].split('&')[0];
         else if (rawUrl.includes('youtu.be/')) videoId = rawUrl.split('youtu.be/')[1].split('?')[0];
         else if (rawUrl.includes('/live/')) videoId = rawUrl.split('/live/')[1].split('?')[0];
         else if (rawUrl.includes('/embed/')) videoId = rawUrl.split('/embed/')[1].split('?')[0];
 
-        if (!videoId) { showOfflineState(); return; }
+        if (!videoId) {
+          showOfflineState();
+          return;
+        }
 
         const wrapper = document.getElementById('player-wrapper');
         const ytDiv = document.createElement('div');
@@ -1261,11 +1201,18 @@
 
         ensureYouTubeAPI(() => {
           if (sessionToken !== playSessionToken) return;
+
           ytPlayerInstance = new YT.Player('yt-player-container', {
-            videoId,
+            videoId: videoId,
             playerVars: {
-              autoplay: 1, controls: 0, modestbranding: 1, rel: 0, playsinline: 1,
-              iv_load_policy: 3, disablekb: 1, origin: window.location.origin
+              autoplay: 1,
+              controls: 0,
+              modestbranding: 1,
+              rel: 0,
+              playsinline: 1,
+              iv_load_policy: 3,
+              disablekb: 1,
+              origin: window.location.origin
             },
             events: {
               'onReady': (event) => {
@@ -1278,7 +1225,10 @@
               'onStateChange': (event) => {
                 if (sessionToken !== playSessionToken) return;
                 if (event.data === YT.PlayerState.PLAYING) {
-                  hideLoadingState(); hideOfflineState(); updatePlayPauseIcon(false); requestScreenWakeLock();
+                  hideLoadingState();
+                  hideOfflineState();
+                  updatePlayPauseIcon(false);
+                  requestScreenWakeLock();
                 } else if (event.data === YT.PlayerState.PAUSED) {
                   updatePlayPauseIcon(true);
                 } else if (event.data === YT.PlayerState.BUFFERING) {
@@ -1287,16 +1237,24 @@
                   showOfflineState();
                 }
               },
-              'onError': () => { if (sessionToken === playSessionToken) showOfflineState(); }
+              'onError': () => {
+                if (sessionToken !== playSessionToken) return;
+                showOfflineState();
+              }
             }
           });
         });
         return;
       }
 
+      // --- HLS y DASH ---
       if (type === 'hls' || type === 'dash') {
+        // Si es HTTP dentro de HTTPS y existe proxy HTTPS del Worker, conmuta de entrada
         if (window.location.protocol === 'https:' && /^http:\/\//i.test(rawUrl)) {
-          if (!switchToProxyIfAvailable()) { showOfflineState(); return; }
+          if (!switchToProxyIfAvailable()) {
+            showOfflineState();
+            return;
+          }
         }
 
         const wrapper = document.getElementById('player-wrapper');
@@ -1383,16 +1341,20 @@
                 retryParameters: { maxAttempts: 4, baseDelay: 1000, backoffFactor: 2 }
               }
             });
+
             shakaInstance.addEventListener('error', () => {
-              if (sessionToken === playSessionToken) attemptAutoRecovery(ch.id, sessionToken, 'dash_fatal');
+              if (sessionToken !== playSessionToken) return;
+              attemptAutoRecovery(ch.id, sessionToken, 'dash_fatal');
             });
+
             try {
               await shakaInstance.load(rawUrl);
               if (sessionToken !== playSessionToken) return;
               await startVideoPlayback(video, sessionToken);
               await tryRestorePiPOnVideo(video, sessionToken);
             } catch (e) {
-              if (sessionToken === playSessionToken) showOfflineState();
+              if (sessionToken !== playSessionToken) return;
+              showOfflineState();
             }
           } else {
             showOfflineState();
@@ -1460,15 +1422,25 @@
     window.togglePlayPause = () => {
       if (currentVideoEl) {
         if (currentVideoEl.paused) {
-          manualPaused = false; currentVideoEl.play().catch(() => {}); requestScreenWakeLock();
+          manualPaused = false;
+          currentVideoEl.play().catch(() => {});
+          requestScreenWakeLock();
         } else {
-          manualPaused = true; clearPlaybackTimers(); hideLoadingState(); currentVideoEl.pause(); releaseScreenWakeLock();
+          manualPaused = true;
+          clearPlaybackTimers();
+          hideLoadingState();
+          currentVideoEl.pause();
+          releaseScreenWakeLock();
         }
       } else if (ytPlayerInstance && typeof ytPlayerInstance.getPlayerState === 'function') {
         if (ytPlayerInstance.getPlayerState() === 1) {
-          manualPaused = true; ytPlayerInstance.pauseVideo(); releaseScreenWakeLock();
+          manualPaused = true;
+          ytPlayerInstance.pauseVideo();
+          releaseScreenWakeLock();
         } else {
-          manualPaused = false; ytPlayerInstance.playVideo(); requestScreenWakeLock();
+          manualPaused = false;
+          ytPlayerInstance.playVideo();
+          requestScreenWakeLock();
         }
       } else if (currentChannelId) {
         const ch = allChannels.find(c => c.id === currentChannelId);
@@ -1486,8 +1458,13 @@
         if (!currentVideoEl.muted && currentVideoEl.paused) { manualPaused = false; currentVideoEl.play().catch(() => {}); }
         updateMuteIcon(currentVideoEl.muted);
       } else if (ytPlayerInstance && typeof ytPlayerInstance.isMuted === 'function') {
-        if (ytPlayerInstance.isMuted()) { ytPlayerInstance.unMute(); updateMuteIcon(false); }
-        else { ytPlayerInstance.mute(); updateMuteIcon(true); }
+        if (ytPlayerInstance.isMuted()) {
+          ytPlayerInstance.unMute();
+          updateMuteIcon(false);
+        } else {
+          ytPlayerInstance.mute();
+          updateMuteIcon(true);
+        }
       } else if (currentChannelId) {
         const ch = allChannels.find(c => c.id === currentChannelId);
         if (!ch) return;
@@ -1502,7 +1479,7 @@
     window.togglePiP = async () => {
       try {
         if (!currentVideoEl) return;
-        if (document.pictureInPictureElement) { wasInPiP = false; await document.exitPictureInPicture(); }
+        if (document.pictureInPictureElement) { wasInPiP = false; await document.exitPictureInPicture(); } 
         else if (document.pictureInPictureEnabled && currentVideoEl.requestPictureInPicture) { await currentVideoEl.requestPictureInPicture(); wasInPiP = true; }
       } catch (err) {}
     };
@@ -1569,12 +1546,17 @@
       if (shouldKeepControlsPinned() || isAndroidTV) return;
 
       controlsTimer = setTimeout(() => {
-        if (!shouldKeepControlsPinned() && !isAndroidTV) layer.classList.add('controls-hidden');
+        if (!shouldKeepControlsPinned() && !isAndroidTV) {
+          layer.classList.add('controls-hidden');
+        }
       }, 3500);
     }
 
     function toggleControlsVisibility() {
-      if (shouldKeepControlsPinned()) { showControlsTemporarily(); return; }
+      if (shouldKeepControlsPinned()) {
+        showControlsTemporarily();
+        return;
+      }
       const layer = document.getElementById('custom-controls-layer');
       if (!layer) return;
       if (layer.classList.contains('controls-hidden')) showControlsTemporarily();
@@ -1588,14 +1570,20 @@
       gestureSurface.addEventListener('touchstart', (e) => {
         if (!e.touches || e.touches.length === 0) return;
         const t = e.touches[0];
-        touchStartX = t.clientX; touchStartY = t.clientY; touchMoved = false;
+        touchStartX = t.clientX;
+        touchStartY = t.clientY;
+        touchMoved = false;
         showControlsTemporarily();
       }, { passive: true });
 
       gestureSurface.addEventListener('touchmove', (e) => {
         if (!e.touches || e.touches.length === 0) return;
         const t = e.touches[0];
-        if (Math.abs(t.clientX - touchStartX) > 14 || Math.abs(t.clientY - touchStartY) > 14) touchMoved = true;
+        const dx = t.clientX - touchStartX;
+        const dy = t.clientY - touchStartY;
+        if (Math.abs(dx) > 14 || Math.abs(dy) > 14) {
+          touchMoved = true;
+        }
       }, { passive: true });
 
       gestureSurface.addEventListener('touchend', (e) => {
@@ -1603,9 +1591,11 @@
         const t = e.changedTouches[0];
         const dx = t.clientX - touchStartX;
         const dy = t.clientY - touchStartY;
+        const swipeThreshold = 55;
 
-        if (isMobileOrApk && Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.35) {
-          if (dx < 0) nextChannel(); else prevChannel();
+        if (isMobileOrApk && Math.abs(dx) > swipeThreshold && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          if (dx < 0) nextChannel();
+          else prevChannel();
           lastTapTime = 0;
           return;
         }
@@ -1613,9 +1603,12 @@
         if (!touchMoved) {
           const now = Date.now();
           if (isMobileOrApk && isCurrentlyFullscreen() && now - lastTapTime < 320) {
-            lastTapTime = 0; toggleFullscreen(); return;
+            lastTapTime = 0;
+            toggleFullscreen();
+            return;
           }
-          lastTapTime = now; toggleControlsVisibility();
+          lastTapTime = now;
+          toggleControlsVisibility();
         }
       }, { passive: true });
     }
@@ -1629,14 +1622,16 @@
       const pool = getNavigationPool();
       if (!pool.length) return;
       const idx = pool.findIndex(c => c.id === currentChannelId);
-      playChannel(pool[(idx === -1 ? 0 : (idx + 1) % pool.length)].id);
+      const nextIdx = idx === -1 ? 0 : (idx + 1) % pool.length;
+      playChannel(pool[nextIdx].id);
     };
 
     window.prevChannel = () => {
       const pool = getNavigationPool();
       if (!pool.length) return;
       const idx = pool.findIndex(c => c.id === currentChannelId);
-      playChannel(pool[(idx === -1 ? pool.length - 1 : (idx - 1 + pool.length) % pool.length)].id);
+      const prevIdx = idx === -1 ? pool.length - 1 : (idx - 1 + pool.length) % pool.length;
+      playChannel(pool[prevIdx].id);
     };
 
     window.reloadChannel = () => {
@@ -1652,7 +1647,8 @@
     document.getElementById('suggest-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = document.getElementById('sug-submit-btn');
-      btn.disabled = true; btn.textContent = "Enviando...";
+      btn.disabled = true;
+      btn.textContent = "Enviando...";
       try {
         await addDoc(collection(db, "suggestions"), {
           name: document.getElementById('sug-name').value.trim(),
@@ -1666,13 +1662,15 @@
       } catch (err) {
         alert("Error al enviar sugerencia.");
       } finally {
-        btn.disabled = false; btn.textContent = "Enviar Sugerencia";
+        btn.disabled = false;
+        btn.textContent = "Enviar Sugerencia";
       }
     });
 
     document.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
-      ptrStartY = e.touches[0].clientY; ptrLastY = ptrStartY;
+      ptrStartY = e.touches[0].clientY;
+      ptrLastY = ptrStartY;
     }, { passive: true });
 
     document.addEventListener('touchmove', (e) => {
@@ -1685,8 +1683,14 @@
       const listEl = document.getElementById('channel-list');
       const insideChannelList = listEl && listEl.contains(e.target);
 
-      if (insideChannelList && listEl.scrollTop <= 0 && pullingDown && e.cancelable) { e.preventDefault(); return; }
-      if (!insideChannelList && window.scrollY <= 0 && (pullFromStart > 4 || pullingDown) && e.cancelable) e.preventDefault();
+      if (insideChannelList && listEl.scrollTop <= 0 && pullingDown && e.cancelable) {
+        e.preventDefault();
+        return;
+      }
+
+      if (!insideChannelList && window.scrollY <= 0 && (pullFromStart > 4 || pullingDown) && e.cancelable) {
+        e.preventDefault();
+      }
     }, { passive: false });
 
     loadAds();
