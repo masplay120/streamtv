@@ -567,14 +567,19 @@
       return { country: '', categories: [...new Set(cleaned)] };
     }
 
-    function normalizeChannelGroupKey(name) {
-      return String(name || '')
+    function getFirstNameToken(name) {
+      const cleaned = String(name || '')
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
-        .replace(/\b(hd|fhd|4k|sd|live|vivo|canal|signal|backup|opc\s*\d+|opcion\s*\d+)\b/gi, ' ')
         .replace(/[^a-z0-9]+/g, ' ')
         .trim();
+      if (!cleaned) return '';
+      return cleaned.split(/\s+/)[0];
+    }
+
+    function normalizeChannelGroupKey(name) {
+      return getFirstNameToken(name);
     }
 
     function showLoadingState(message = 'Cargando señal...') {
@@ -823,10 +828,15 @@
 
       channels.forEach((ch) => {
         const key = normalizeChannelGroupKey(ch.name) || String(ch.id);
+        const firstRawWord = String(ch.name || '').trim().split(/\s+/)[0] || 'Canal';
         if (!groupsMap.has(key)) {
-          const group = { key, title: ch.name || 'Canal', minOrder: Number(ch.order) || 999, items: [] };
+          const group = { key, title: firstRawWord.toUpperCase(), minOrder: Number(ch.order) || 999, items: [] };
           groupsMap.set(key, group);
           groupOrder.push(group);
+        } else {
+          const existing = groupsMap.get(key);
+          const ord = Number(ch.order) || 999;
+          if (ord < existing.minOrder) existing.minOrder = ord;
         }
         groupsMap.get(key).items.push(ch);
       });
@@ -836,10 +846,12 @@
       const orderedFlat = [];
       const renderedGroups = groupOrder.map((group) => {
         group.items.sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999));
-        group.items.forEach((ch, idx) => {
-          orderedFlat.push({ ch, variantIndex: idx + 1, variantTotal: group.items.length });
+        const entries = group.items.map((ch, idx) => {
+          const entry = { ch, variantIndex: idx + 1, variantTotal: group.items.length };
+          orderedFlat.push(entry);
+          return entry;
         });
-        return { ...group, entries: group.items.map((ch, idx) => ({ ch, variantIndex: idx + 1, variantTotal: group.items.length })) };
+        return { ...group, entries };
       });
 
       return { orderedFlat, renderedGroups };
