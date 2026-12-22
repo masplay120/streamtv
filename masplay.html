@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>StreamTV Live | Televisión en Vivo</title>
+  <title>MasPLAY Live | Televisión en Vivo</title>
 
   <script>
     (function () {
@@ -16,7 +16,7 @@
         Boolean(window.cordova) ||
         Boolean(window.AndroidInterface) ||
         Boolean(window.NativePlayer) ||
-        Boolean(window.StreamTVNative) ||
+        Boolean(window.MasPLAYNative) ||
         Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.android) ||
         (/Android/i.test(ua) && (/; wv\b/i.test(ua) || /wv\)/i.test(ua))) ||
         (typeof document.referrer === 'string' && document.referrer.startsWith('android-app://')) ||
@@ -540,7 +540,7 @@
     let screenWakeLock = null;
 
     function notifyNativeKeepScreenOn(enabled) {
-      const bridges = [window.AndroidInterface, window.NativePlayer, window.StreamTVNative];
+      const bridges = [window.AndroidInterface, window.NativePlayer, window.MasPLAYNative];
       for (const b of bridges) {
         if (!b) continue;
         try {
@@ -616,7 +616,7 @@
     const isAndroidMobile = isAndroid && !isAndroidTV;
 
     function detectApkEnvironment() {
-      const hasBridge = Boolean(window.AndroidInterface) || Boolean(window.NativePlayer) || Boolean(window.StreamTVNative) || Boolean(window.webkit?.messageHandlers?.android);
+      const hasBridge = Boolean(window.AndroidInterface) || Boolean(window.NativePlayer) || Boolean(window.MasPLAYNative) || Boolean(window.webkit?.messageHandlers?.android);
       const hasCapacitor = Boolean(window.Capacitor?.isNativePlatform?.() || window.cordova);
       const urlParams = new URLSearchParams(window.location.search);
       const isAppQuery = urlParams.get('app') === '1' || urlParams.get('apk') === '1';
@@ -657,7 +657,7 @@
     }
 
     function tryNativeAndroidPlayback(channel, resolvedUrl, resolvedType, isReconnect = false) {
-      const bridge = window.AndroidInterface || window.NativePlayer || window.StreamTVNative;
+      const bridge = window.AndroidInterface || window.NativePlayer || window.MasPLAYNative;
       if (!bridge) return false;
       try {
         requestScreenWakeLock();
