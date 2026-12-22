@@ -613,6 +613,7 @@
       signalTimeout = null; stallWatchdogTimer = null; reconnectTimer = null; pipRetryTimer = null;
     }
 
+    // MODIFICADO: Optimizado para evitar parpadeos en APK/WebView
     function destroyActiveMedia(keepPiPIntent = false) {
       clearPlaybackTimers();
 
@@ -628,23 +629,34 @@
         try { shakaInstance.destroy(); } catch (e) {}
         shakaInstance = null;
       }
-      if (currentVideoEl) {
-        try { currentVideoEl.pause(); currentVideoEl.removeAttribute('src'); currentVideoEl.load(); } catch (e) {}
-        if (!keepPiPIntent && document.pictureInPictureElement === currentVideoEl) {
-          document.exitPictureInPicture().catch(() => {});
-        }
-        currentVideoEl = null;
+      
+      // En lugar de borrar el innerHTML (que causa el pantallazo), ocultamos y detenemos
+      const wrapper = document.getElementById('player-wrapper');
+      if (wrapper) {
+        // Ocultar hijos existentes suavemente
+        Array.from(wrapper.children).forEach(child => {
+            if (child.tagName === 'VIDEO') {
+                try { child.pause(); child.removeAttribute('src'); child.load(); } catch(e){}
+                child.style.display = 'none';
+                if (!keepPiPIntent && document.pictureInPictureElement === child) {
+                    document.exitPictureInPicture().catch(() => {});
+                }
+            } else if (child.tagName === 'IFRAME') {
+                try { child.src = 'about:blank'; } catch(e){}
+                child.style.display = 'none';
+            } else if (child.id === 'yt-player-container') {
+                 child.style.display = 'none';
+            }
+        });
       }
-      if (currentIframeEl) {
-        try { currentIframeEl.src = 'about:blank'; } catch (e) {}
-        currentIframeEl = null;
-      }
+      
+      currentVideoEl = null;
+      currentIframeEl = null;
+      
       if (currentResolvedUrl && currentResolvedUrl.startsWith('blob:')) {
         try { URL.revokeObjectURL(currentResolvedUrl); } catch (e) {}
         currentResolvedUrl = '';
       }
-      const wrapper = document.getElementById('player-wrapper');
-      if (wrapper) wrapper.innerHTML = '';
     }
 
     function triggerVolumeHud(level01, isMuted = false) {
@@ -877,6 +889,8 @@
       let runningNumber = 0;
       listEl.innerHTML = renderedGroups.map((group) => {
         const isMulti = group.entries.length > 1;
+        // MODIFICADO: Se eliminó la etiqueta automática de "Señal X". 
+        // Ahora solo muestra el header del grupo si hay múltiples entradas, pero respeta el nombre que tú pongas en la BD.
         const headerHtml = isMulti
           ? `<div class="px-3 py-1.5 bg-zinc-950/90 border-y border-zinc-800/80 flex items-center justify-between text-[11px] text-indigo-300 font-semibold sticky top-0 z-10">
                <span class="truncate">${group.title}</span>
@@ -889,9 +903,9 @@
           const cats = ch.categoriesList || [];
           const countryTag = ch.countryName ? `<span class="text-[10px] bg-indigo-950/80 text-indigo-300 border border-indigo-700/60 px-1.5 py-0.5 rounded-md whitespace-nowrap">${ch.countryName}</span>` : '';
           const badgesHtml = cats.map(c => `<span class="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">${c}</span>`).join('');
-          const variantBadge = variantTotal > 1
-            ? `<span class="text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded-md whitespace-nowrap">Señal ${variantIndex}</span>`
-            : '';
+          
+          // MODIFICADO: Eliminada la variable variantBadge automática.
+          // El nombre del canal se muestra tal cual viene de la base de datos (ch.name).
 
           return `
             <div tabindex="0" onclick="playChannel('${ch.id}')" onkeydown="if(event.key==='Enter'){playChannel('${ch.id}')}" class="tv-focusable flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-zinc-800/60 border-b border-zinc-800/60 transition ${ch.id === currentChannelId ? 'channel-active' : ''}">
@@ -900,7 +914,6 @@
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <h4 class="text-sm font-medium text-zinc-100 truncate">${ch.name}</h4>
-                  ${variantBadge}
                   ${countryTag}
                   ${badgesHtml}
                 </div>
@@ -950,7 +963,7 @@
     function renderIframeStream(rawUrl, type, forceUnmuted = false, sessionToken = playSessionToken) {
       if (sessionToken !== playSessionToken) return;
       const wrapper = document.getElementById('player-wrapper');
-      wrapper.innerHTML = '';
+      // No borramos el wrapper, solo añadimos encima y ocultamos lo anterior en destroyActiveMedia
       currentIframeEl = null;
       clearTimeout(signalTimeout);
 
@@ -969,6 +982,12 @@
       iframe.allowFullscreen = true;
       iframe.setAttribute("allowtransparency", "true");
       iframe.referrerPolicy = "strict-origin-when-cross-origin";
+      // Asegurar que el nuevo iframe sea visible
+      iframe.style.display = 'block';
+      iframe.style.position = 'absolute';
+      iframe.style.inset = '0';
+      iframe.style.width = '100%';
+      iframe.style.height = '100%';
 
       signalTimeout = setTimeout(() => {
         if (sessionToken !== playSessionToken) return;
@@ -1257,6 +1276,8 @@
         ytDiv.id = 'yt-player-container';
         ytDiv.style.width = '100%';
         ytDiv.style.height = '100%';
+        ytDiv.style.position = 'absolute';
+        ytDiv.style.inset = '0';
         wrapper.appendChild(ytDiv);
 
         ensureYouTubeAPI(() => {
@@ -1309,6 +1330,13 @@
         video.setAttribute('x5-video-player-type', 'h5');
         video.setAttribute('x-webkit-airplay', 'allow');
         video.setAttribute('controlsList', 'nodownload noplaybackrate');
+        // Asegurar visibilidad
+        video.style.display = 'block';
+        video.style.position = 'absolute';
+        video.style.inset = '0';
+        video.style.width = '100%';
+        video.style.height = '100%';
+        
         wrapper.appendChild(video);
         currentVideoEl = video;
 
