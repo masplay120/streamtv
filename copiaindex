@@ -345,8 +345,10 @@
     import { collection, onSnapshot, addDoc, query, orderBy, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
     // ==========================================
+    // CAPTURADORES + CACHÉ CON FAILOVER A PROXY
+    // ==========================================
     let capturersMap = new Map();
-    const freshTokenCache = new Map(); // channelId -> { url, expiresAt, source, proxyFallback }
+    const freshTokenCache = new Map(); // channelId -> { url, expiresAt, proxyFallback }
 
     onSnapshot(doc(db, 'settings', 'capturers'), (snap) => {
       capturersMap = new Map();
@@ -355,22 +357,20 @@
       }
     });
 
-    // ==========================================
-    // CAMBIO 1 APLICADO: Prioriza direct_url (IP real) sobre url (proxy)
-    // y prueba múltiples capturadores en cascada si el principal falla.
-    // ==========================================
     async function resolvePlaybackSource(ch, { forceFresh = false } = {}) {
       const mode = ch.sourceMode || 'direct';
       const sourceUrl = (ch.sourceUrl || ch.url || '').trim();
 
       if (mode === 'capturer' && sourceUrl) {
-        // 1. Caché: si aún no expira, devolverla (evita peticiones innecesarias)
         const cached = freshTokenCache.get(ch.id);
         if (!forceFresh && cached && cached.expiresAt > Date.now()) {
-          return { url: cached.url, type: ch.type === 'auto' ? 'hls' : ch.type };
+          return {
+            url: cached.url,
+            proxyUrl: cached.proxyFallback || '',
+            type: ch.type === 'auto' ? 'hls' : ch.type
+          };
         }
 
-        // 2. Construir lista de capturadores a probar: primero el asignado, luego los demás
         const candidates = [];
         if (ch.capturerId && capturersMap.has(ch.capturerId)) candidates.push(ch.capturerId);
         for (const id of capturersMap.keys()) {
@@ -378,10 +378,9 @@
         }
 
         if (candidates.length === 0) {
-          return { url: sourceUrl, type: ch.type };
+          return { url: sourceUrl, proxyUrl: '', type: ch.type };
         }
 
-        // 3. Probar cada capturador hasta que uno funcione
         let lastError = null;
         for (const capId of candidates) {
           const baseUrl = capturersMap.get(capId);
@@ -392,32 +391,28 @@
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
 
-            // 🎯 PRIORIDAD CORREGIDA: direct_url (IP real) > url (proxy) > all_urls[0]
             const directUrl = (data?.direct_url || '').trim();
             const proxyUrl  = (data?.url || (Array.isArray(data?.all_urls) ? data.all_urls[0] : '') || '').trim();
             const chosen    = directUrl || proxyUrl;
 
             if (!data?.success || !chosen) throw new Error(data?.error || 'Token no disponible');
 
-            // Expiración: wowza, token, expires, end, exp (soporta múltiples formatos)
             const expMatch = chosen.match(/(?:wowzatokenendtime|expires|end|exp)=(\d{9,11})/i);
             const expiresAt = expMatch
               ? Math.max(Date.now() + 20000, Number(expMatch[1]) * 1000 - 60000)
               : Date.now() + 120000;
 
-            // Guardar en caché con información de origen
+            const fallbackToProxy = (directUrl && proxyUrl && proxyUrl !== directUrl) ? proxyUrl : '';
             freshTokenCache.set(ch.id, {
               url: chosen,
               expiresAt,
-              source: directUrl ? 'direct' : 'proxy',
-              proxyFallback: directUrl ? proxyUrl : null
+              proxyFallback: fallbackToProxy
             });
 
             return {
               url: chosen,
-              type: ch.type === 'auto' ? 'hls' : ch.type,
-              isDirect: Boolean(directUrl),
-              proxyFallback: directUrl ? proxyUrl : null
+              proxyUrl: fallbackToProxy,
+              type: ch.type === 'auto' ? 'hls' : ch.type
             };
           } catch (e) {
             lastError = e;
@@ -427,13 +422,11 @@
         throw lastError || new Error('Todos los capturadores fallaron');
       }
 
-      // Modo directo (m3u8 directo, youtube, etc.)
-      return { url: sourceUrl, type: ch.type };
+      return { url: sourceUrl, proxyUrl: '', type: ch.type };
     }
-    // ==========================================
-    // FIN CAMBIO 1
-    // ==========================================
 
+    // ==========================================
+    // WAKE LOCK / MANTENER PANTALLA ENCENDIDA
     // ==========================================
     let screenWakeLock = null;
 
@@ -1069,6 +1062,8 @@
     }
 
     // ==========================================
+    // REPRODUCCIÓN PRINCIPAL CON FAILOVER A PROXY
+    // ==========================================
     window.playChannel = async (channelId, options = {}) => {
       const { isRecovery = false, preservePiP = false, sessionToken: forcedToken = null } = options;
       const ch = allChannels.find(c => c.id === channelId);
@@ -1111,7 +1106,7 @@
 
       let resolved;
       try {
-        resolved = await resolvePlaybackSource(ch, { forceFresh: isRecovery });
+        resolved = await resolvePlaybackSource(ch, { forceFresh: isRecovery && reconnectAttempts >= 2 });
       } catch (e) {
         if (sessionToken !== playSessionToken) return;
         showOfflineState();
@@ -1121,6 +1116,19 @@
 
       let rawUrl = (resolved.url || '').trim();
       if (!rawUrl) { showOfflineState(); return; }
+
+      let fallbackProxyUrl = (resolved.proxyUrl || '').trim();
+      let triedProxyFallback = false;
+
+      const switchToProxyIfAvailable = () => {
+        if (triedProxyFallback || !fallbackProxyUrl || fallbackProxyUrl === rawUrl) return false;
+        triedProxyFallback = true;
+        rawUrl = fallbackProxyUrl;
+        currentResolvedUrl = rawUrl;
+        const entry = freshTokenCache.get(ch.id);
+        if (entry) entry.url = rawUrl;
+        return true;
+      };
 
       let type = detectStreamType(rawUrl, resolved.type);
       currentResolvedUrl = rawUrl;
@@ -1241,9 +1249,12 @@
 
       // --- HLS y DASH ---
       if (type === 'hls' || type === 'dash') {
+        // Si es HTTP dentro de HTTPS y existe proxy HTTPS del Worker, conmuta de entrada
         if (window.location.protocol === 'https:' && /^http:\/\//i.test(rawUrl)) {
-          showOfflineState();
-          return;
+          if (!switchToProxyIfAvailable()) {
+            showOfflineState();
+            return;
+          }
         }
 
         const wrapper = document.getElementById('player-wrapper');
@@ -1263,8 +1274,17 @@
 
         signalTimeout = setTimeout(() => {
           if (sessionToken !== playSessionToken) return;
-          if (video.readyState < 2) attemptAutoRecovery(ch.id, sessionToken, 'timeout');
-          else hideLoadingState();
+          if (video.readyState < 2) {
+            if (type === 'hls' && hlsInstance && switchToProxyIfAvailable()) {
+              showLoadingState('Probando respaldo proxy...');
+              hlsInstance.loadSource(rawUrl);
+              hlsInstance.startLoad();
+              return;
+            }
+            attemptAutoRecovery(ch.id, sessionToken, 'timeout');
+          } else {
+            hideLoadingState();
+          }
         }, 10000);
 
         if (type === 'hls') {
@@ -1292,6 +1312,12 @@
                 if (data.type === Hls.ErrorTypes.MEDIA_ERROR && reconnectAttempts === 0) {
                   reconnectAttempts += 1;
                   try { hlsInstance.recoverMediaError(); return; } catch (e) {}
+                }
+                if (switchToProxyIfAvailable()) {
+                  showLoadingState('Reconectando vía proxy...');
+                  hlsInstance.loadSource(rawUrl);
+                  hlsInstance.startLoad();
+                  return;
                 }
                 attemptAutoRecovery(ch.id, sessionToken, 'hls_fatal');
               }
