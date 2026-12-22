@@ -5,6 +5,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>StreamTV Live | Televisión en Vivo</title>
 
+  <script>
+    (function () {
+      const ua = navigator.userAgent || '';
+      const params = new URLSearchParams(window.location.search);
+      const isApk =
+        params.get('app') === '1' ||
+        params.get('apk') === '1' ||
+        Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) ||
+        Boolean(window.cordova) ||
+        Boolean(window.AndroidInterface) ||
+        Boolean(window.NativePlayer) ||
+        Boolean(window.StreamTVNative) ||
+        Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.android) ||
+        (/Android/i.test(ua) && (/; wv\b/i.test(ua) || /wv\)/i.test(ua))) ||
+        (typeof document.referrer === 'string' && document.referrer.startsWith('android-app://')) ||
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: fullscreen)').matches;
+
+      if (isApk) {
+        document.documentElement.classList.add('is-apk');
+      }
+    })();
+  </script>
+
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.9/shaka-player.compiled.min.js"></script>
@@ -114,6 +138,93 @@
     @media (min-width: 1536px) {
       .tv-container { max-width: 1600px; }
     }
+
+    /* =====================================================================
+       MODO APK / ANDROID / ANDROID TV: Layout horizontal fijo de escritorio
+       No afecta navegadores web móviles sin .is-apk / html.is-apk
+       ===================================================================== */
+    html.is-apk,
+    html.is-apk body,
+    body.is-apk {
+      height: 100dvh;
+      max-height: 100dvh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    html.is-apk header {
+      flex-shrink: 0;
+      padding-top: 0.45rem;
+      padding-bottom: 0.45rem;
+    }
+
+    html.is-apk #ad-top,
+    html.is-apk #ad-bottom {
+      display: none !important;
+    }
+
+    html.is-apk #main-layout {
+      display: grid !important;
+      grid-template-columns: minmax(0, 67fr) minmax(0, 33fr) !important;
+      grid-template-rows: minmax(0, 1fr) !important;
+      gap: 0.85rem !important;
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      max-width: 100% !important;
+      padding: 0.65rem 0.85rem !important;
+      overflow: hidden;
+    }
+
+    html.is-apk #player-column {
+      grid-column: 1 / 2 !important;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 0.15rem;
+    }
+
+    html.is-apk #sidebar-column {
+      grid-column: 2 / 3 !important;
+      height: 100% !important;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    html.is-apk #player-shell {
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 1023px) {
+      html.is-apk #main-layout {
+        grid-template-columns: minmax(0, 67fr) minmax(0, 33fr) !important;
+      }
+    }
+
+    /* Solo ocultar la columna derecha cuando el reproductor entra en fullscreen */
+    html.is-apk.apk-fullscreen header,
+    html.is-apk.apk-fullscreen #sidebar-column,
+    html.is-apk.apk-fullscreen #channel-meta-card,
+    body.apk-fullscreen header,
+    body.apk-fullscreen #sidebar-column,
+    body.apk-fullscreen #channel-meta-card {
+      display: none !important;
+    }
+
+    html.is-apk.apk-fullscreen #main-layout,
+    body.apk-fullscreen #main-layout {
+      display: block !important;
+      padding: 0 !important;
+      gap: 0 !important;
+    }
+
+    html.is-apk.apk-fullscreen #player-column,
+    body.apk-fullscreen #player-column {
+      width: 100% !important;
+      height: 100% !important;
+      padding: 0 !important;
+      overflow: hidden !important;
+    }
   </style>
 </head>
 <body oncontextmenu="return false;">
@@ -144,7 +255,7 @@
 
   <main id="main-layout" class="tv-container mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
 
-    <div class="lg:col-span-8 flex flex-col gap-3 sm:gap-4">
+    <div id="player-column" class="lg:col-span-8 flex flex-col gap-3 sm:gap-4">
 
       <div id="player-shell" class="rounded-xl overflow-hidden border border-zinc-800 shadow-2xl bg-black relative group select-none">
         <div id="player-wrapper" class="aspect-video-container">
@@ -158,7 +269,7 @@
         <div id="swipe-hint-toast" class="hidden pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-xs">
           <div class="bg-zinc-950/90 border border-indigo-500/40 text-zinc-100 px-3.5 py-2 rounded-full shadow-2xl flex items-center justify-center gap-2 text-xs font-medium backdrop-blur-md">
             <i class="fa-solid fa-arrows-left-right text-indigo-400"></i>
-            <span>cambia de camal deslizando la pantalla &lt; - &gt;</span>
+            <span>cambia de canal deslizando la pantalla &lt; - &gt;</span>
           </div>
         </div>
 
@@ -245,7 +356,7 @@
         </div>
       </div>
 
-      <div class="bg-zinc-900/85 border border-zinc-800 rounded-xl p-3 sm:p-4 flex items-center gap-3">
+      <div id="channel-meta-card" class="bg-zinc-900/85 border border-zinc-800 rounded-xl p-3 sm:p-4 flex items-center gap-3">
         <img id="current-logo" src="" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0 hidden">
         <div class="min-w-0 flex-1 space-y-1.5">
           <h2 id="current-title" class="font-bold text-base sm:text-lg text-white truncate"></h2>
@@ -256,7 +367,7 @@
       <div id="ad-bottom" class="empty:hidden flex justify-center"></div>
     </div>
 
-    <div class="lg:col-span-4 bg-zinc-900/85 border border-zinc-800 rounded-xl flex flex-col h-[460px] sm:h-[540px] lg:h-[640px]">
+    <div id="sidebar-column" class="lg:col-span-4 bg-zinc-900/85 border border-zinc-800 rounded-xl flex flex-col h-[460px] sm:h-[540px] lg:h-[640px]">
       <div class="p-3 border-b border-zinc-800 space-y-2">
         <div class="relative">
           <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 text-sm"></i>
@@ -506,19 +617,25 @@
 
     function detectApkEnvironment() {
       const hasBridge = Boolean(window.AndroidInterface) || Boolean(window.NativePlayer) || Boolean(window.StreamTVNative) || Boolean(window.webkit?.messageHandlers?.android);
+      const hasCapacitor = Boolean(window.Capacitor?.isNativePlatform?.() || window.cordova);
       const urlParams = new URLSearchParams(window.location.search);
       const isAppQuery = urlParams.get('app') === '1' || urlParams.get('apk') === '1';
       const isStandaloneDisplay = window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches || window.navigator.standalone === true;
       const isAndroidWebView = isAndroid && (/wv\)/i.test(ua) || /; wv\b/i.test(ua));
       const isReferrerAndroidApp = typeof document.referrer === 'string' && document.referrer.startsWith('android-app://');
-      return Boolean(hasBridge || isAppQuery || isStandaloneDisplay || isAndroidWebView || isReferrerAndroidApp);
+      return Boolean(hasBridge || hasCapacitor || isAppQuery || isStandaloneDisplay || isAndroidWebView || isReferrerAndroidApp);
     }
 
     const isApkOrStandalone = detectApkEnvironment();
     const isMobileOrApk = isAndroidMobile || isApkOrStandalone || (/iPhone|iPad|iPod/i.test(ua) && !isAndroidTV);
 
+    if (isApkOrStandalone) {
+      document.documentElement.classList.add('is-apk');
+      document.body.classList.add('is-apk');
+    }
+
     function isCurrentlyFullscreen() {
-      return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      return Boolean(document.fullscreenElement || document.webkitFullscreenElement || document.documentElement.classList.contains('apk-fullscreen'));
     }
 
     function shouldKeepControlsPinned() {
@@ -567,7 +684,6 @@
       return { country: '', categories: [...new Set(cleaned)] };
     }
 
-    // Agrupa por base antes de "(" o "," para juntar "El Trece" + "El Trece (Internacional)" o "canal01, prime" + "canal01, infantil"
     function normalizeChannelGroupKey(name) {
       const raw = String(name || '').trim();
       if (!raw) return '';
@@ -1480,30 +1596,51 @@
       } catch (err) {}
     };
 
+    function setApkFullscreenClass(active) {
+      document.documentElement.classList.toggle('apk-fullscreen', Boolean(active));
+      document.body.classList.toggle('apk-fullscreen', Boolean(active));
+    }
+
     window.toggleFullscreen = async () => {
       const shell = document.getElementById('player-shell');
-      const isFs = isCurrentlyFullscreen();
+      const nativeFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      const isFs = nativeFs || (isApkOrStandalone && document.documentElement.classList.contains('apk-fullscreen'));
       const isMobile = /Android|iPhone|iPad|iPod/i.test(ua) && !isAndroidTV;
 
       if (!isFs) {
         try {
           if (shell.requestFullscreen) await shell.requestFullscreen();
           else if (shell.webkitRequestFullscreen) await shell.webkitRequestFullscreen();
+          else if (isApkOrStandalone) setApkFullscreenClass(true);
+          if (isApkOrStandalone) setApkFullscreenClass(true);
           if (isMobile && screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape').catch(() => {});
           if (isMobileOrApk) showSwipeHint6Seconds();
           showControlsTemporarily();
-        } catch (err) {}
+        } catch (err) {
+          if (isApkOrStandalone) {
+            setApkFullscreenClass(true);
+            syncFullscreenState();
+          }
+        }
       } else {
         try {
           hideSwipeHint();
+          setApkFullscreenClass(false);
           if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
-          if (document.exitFullscreen) await document.exitFullscreen();
-          else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
-        } catch (err) {}
+          if (document.fullscreenElement && document.exitFullscreen) await document.exitFullscreen();
+          else if (document.webkitFullscreenElement && document.webkitExitFullscreen) await document.webkitExitFullscreen();
+          syncFullscreenState();
+        } catch (err) {
+          syncFullscreenState();
+        }
       }
     };
 
     function syncFullscreenState() {
+      const nativeFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      if (!nativeFs && document.documentElement.classList.contains('apk-fullscreen') && !isApkOrStandalone) {
+        setApkFullscreenClass(false);
+      }
       const isFs = isCurrentlyFullscreen();
       const layer = document.getElementById('custom-controls-layer');
       const icon = document.getElementById('icon-fs');
