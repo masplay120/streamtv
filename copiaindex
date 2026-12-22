@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>StreamTV Live | Televisión en Vivo</title>
-  
+
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.9/shaka-player.compiled.min.js"></script>
   <script src="https://www.youtube.com/iframe_api"></script>
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
-  
+
   <style>
     * { -webkit-tap-highlight-color: transparent; }
     html,
@@ -279,7 +279,7 @@
         </div>
       </div>
 
-      <div id="channel-list" class="flex-1 overflow-y-auto divide-y divide-zinc-800/60"></div>
+      <div id="channel-list" class="flex-1 overflow-y-auto"></div>
     </div>
 
   </main>
@@ -393,7 +393,6 @@
       return { url: sourceUrl, proxyUrl: '', type: ch.type };
     }
 
-    // Resuelve redirecciones o texto plano de Workers externos sin modificar el Worker
     async function resolveWorkerRedirectIfNeeded(rawUrl, declaredType) {
       const lower = rawUrl.toLowerCase();
       const isKnownEmbed = lower.includes('youtube.com') || lower.includes('youtu.be') || lower.includes('twitch.tv') || lower.includes('dailymotion.com') || lower.includes('dai.ly');
@@ -420,7 +419,6 @@
           return { url: URL.createObjectURL(blob), type: 'hls' };
         }
       } catch (_) {
-        // Si el Worker bloquea fetch por CORS, dejamos que hls.js intente directo
       } finally {
         clearTimeout(timer);
       }
@@ -569,6 +567,16 @@
       return { country: '', categories: [...new Set(cleaned)] };
     }
 
+    function normalizeChannelGroupKey(name) {
+      return String(name || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\b(hd|fhd|4k|sd|live|vivo|canal|signal|backup|opc\s*\d+|opcion\s*\d+)\b/gi, ' ')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    }
+
     function showLoadingState(message = 'Cargando señal...') {
       const overlay = document.getElementById('loading-overlay');
       const textEl = document.getElementById('loading-overlay-text');
@@ -694,8 +702,8 @@
 
       if (isVolUp || isVolDown || isVolMute) {
         if (currentVideoEl) {
-          if (isVolUp) { currentVideoEl.muted = false; currentVideoEl.volume = Math.min(1, Number((currentVideoEl.volume + 0.1).toFixed(2))); } 
-          else if (isVolDown) { currentVideoEl.volume = Math.max(0, Number((currentVideoEl.volume - 0.1).toFixed(2))); if (currentVideoEl.volume === 0) currentVideoEl.muted = true; } 
+          if (isVolUp) { currentVideoEl.muted = false; currentVideoEl.volume = Math.min(1, Number((currentVideoEl.volume + 0.1).toFixed(2))); }
+          else if (isVolDown) { currentVideoEl.volume = Math.max(0, Number((currentVideoEl.volume - 0.1).toFixed(2))); if (currentVideoEl.volume === 0) currentVideoEl.muted = true; }
           else if (isVolMute) { currentVideoEl.muted = !currentVideoEl.muted; }
           physicalVolumeLevel = currentVideoEl.volume;
           triggerVolumeHud(currentVideoEl.volume, currentVideoEl.muted);
@@ -709,12 +717,12 @@
 
       if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
         const isFs = isCurrentlyFullscreen();
-        if (['ArrowUp', 'ArrowRight', 'ChannelUp', 'MediaTrackNext'].includes(e.key)) { e.preventDefault(); nextChannel(); } 
-        else if (['ArrowDown', 'ArrowLeft', 'ChannelDown', 'MediaTrackPrevious'].includes(e.key)) { e.preventDefault(); prevChannel(); } 
-        else if (e.key === 'MediaPlayPause' || e.key === ' ') { e.preventDefault(); togglePlayPause(); } 
-        else if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); } 
-        else if (e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); } 
-        else if (e.key === 'Escape' && isFs) { toggleFullscreen(); } 
+        if (['ArrowUp', 'ArrowRight', 'ChannelUp', 'MediaTrackNext'].includes(e.key)) { e.preventDefault(); nextChannel(); }
+        else if (['ArrowDown', 'ArrowLeft', 'ChannelDown', 'MediaTrackPrevious'].includes(e.key)) { e.preventDefault(); prevChannel(); }
+        else if (e.key === 'MediaPlayPause' || e.key === ' ') { e.preventDefault(); togglePlayPause(); }
+        else if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); }
+        else if (e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); }
+        else if (e.key === 'Escape' && isFs) { toggleFullscreen(); }
         else { showControlsTemporarily(); }
       }
     });
@@ -809,13 +817,44 @@
       metaEl.innerHTML = pills.join('');
     }
 
+    function buildGroupedChannelList(channels) {
+      const groupOrder = [];
+      const groupsMap = new Map();
+
+      channels.forEach((ch) => {
+        const key = normalizeChannelGroupKey(ch.name) || String(ch.id);
+        if (!groupsMap.has(key)) {
+          const group = { key, title: ch.name || 'Canal', minOrder: Number(ch.order) || 999, items: [] };
+          groupsMap.set(key, group);
+          groupOrder.push(group);
+        }
+        groupsMap.get(key).items.push(ch);
+      });
+
+      groupOrder.sort((a, b) => a.minOrder - b.minOrder || a.title.localeCompare(b.title, 'es'));
+
+      const orderedFlat = [];
+      const renderedGroups = groupOrder.map((group) => {
+        group.items.sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999));
+        group.items.forEach((ch, idx) => {
+          orderedFlat.push({ ch, variantIndex: idx + 1, variantTotal: group.items.length });
+        });
+        return { ...group, entries: group.items.map((ch, idx) => ({ ch, variantIndex: idx + 1, variantTotal: group.items.length })) };
+      });
+
+      return { orderedFlat, renderedGroups };
+    }
+
     function filterAndRenderChannels() {
       const term = document.getElementById('search-input').value.toLowerCase();
-      filteredChannels = allChannels.filter(ch => {
+      const baseFiltered = allChannels.filter(ch => {
         const country = ch.countryName || '';
         const cats = ch.categoriesList || [];
         return (activeCountry === 'Todos' || country === activeCountry) && (activeCategory === 'Todos' || cats.includes(activeCategory)) && (ch.name || '').toLowerCase().includes(term);
       });
+
+      const { orderedFlat, renderedGroups } = buildGroupedChannelList(baseFiltered);
+      filteredChannels = orderedFlat.map(entry => entry.ch);
 
       const listEl = document.getElementById('channel-list');
       if (filteredChannels.length === 0) {
@@ -823,23 +862,43 @@
         return;
       }
 
-      listEl.innerHTML = filteredChannels.map((ch, idx) => {
-        const cats = ch.categoriesList || [];
-        const countryTag = ch.countryName ? `<span class="text-[10px] bg-indigo-950/80 text-indigo-300 border border-indigo-700/60 px-1.5 py-0.5 rounded-md whitespace-nowrap">${ch.countryName}</span>` : '';
-        const badgesHtml = cats.map(c => `<span class="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">${c}</span>`).join('');
-        return `
-          <div tabindex="0" onclick="playChannel('${ch.id}')" onkeydown="if(event.key==='Enter'){playChannel('${ch.id}')}" class="tv-focusable flex items-center gap-3 p-3 cursor-pointer hover:bg-zinc-800/60 transition ${ch.id === currentChannelId ? 'channel-active' : ''}">
-            <span class="text-xs font-mono text-zinc-500 w-5 text-right">${idx + 1}</span>
-            <img src="${ch.logo || 'https://via.placeholder.com/40/18181b/6366f1?text=TV'}" loading="lazy" class="w-10 h-10 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <h4 class="text-sm font-medium text-zinc-100 truncate">${ch.name}</h4>
-                ${countryTag} ${badgesHtml}
+      let runningNumber = 0;
+      listEl.innerHTML = renderedGroups.map((group) => {
+        const isMulti = group.entries.length > 1;
+        const headerHtml = isMulti
+          ? `<div class="px-3 py-1.5 bg-zinc-950/90 border-y border-zinc-800/80 flex items-center justify-between text-[11px] text-indigo-300 font-semibold sticky top-0 z-10">
+               <span class="truncate">${group.title}</span>
+               <span class="text-zinc-400 font-normal">${group.entries.length} señales</span>
+             </div>`
+          : '';
+
+        const rowsHtml = group.entries.map(({ ch, variantIndex, variantTotal }) => {
+          runningNumber += 1;
+          const cats = ch.categoriesList || [];
+          const countryTag = ch.countryName ? `<span class="text-[10px] bg-indigo-950/80 text-indigo-300 border border-indigo-700/60 px-1.5 py-0.5 rounded-md whitespace-nowrap">${ch.countryName}</span>` : '';
+          const badgesHtml = cats.map(c => `<span class="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">${c}</span>`).join('');
+          const variantBadge = variantTotal > 1
+            ? `<span class="text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded-md whitespace-nowrap">Señal ${variantIndex}</span>`
+            : '';
+
+          return `
+            <div tabindex="0" onclick="playChannel('${ch.id}')" onkeydown="if(event.key==='Enter'){playChannel('${ch.id}')}" class="tv-focusable flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-zinc-800/60 border-b border-zinc-800/60 transition ${ch.id === currentChannelId ? 'channel-active' : ''}">
+              <span class="text-xs font-mono text-zinc-500 w-5 text-right">${runningNumber}</span>
+              <img src="${ch.logo || 'https://via.placeholder.com/40/18181b/6366f1?text=TV'}" loading="lazy" class="w-10 h-10 rounded-lg object-contain bg-zinc-950 p-1 border border-zinc-800 shrink-0">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <h4 class="text-sm font-medium text-zinc-100 truncate">${ch.name}</h4>
+                  ${variantBadge}
+                  ${countryTag}
+                  ${badgesHtml}
+                </div>
               </div>
+              ${ch.id === currentChannelId ? '<i class="fa-solid fa-volume-high text-indigo-400 text-xs animate-pulse"></i>' : ''}
             </div>
-            ${ch.id === currentChannelId ? '<i class="fa-solid fa-volume-high text-indigo-400 text-xs animate-pulse"></i>' : ''}
-          </div>
-        `;
+          `;
+        }).join('');
+
+        return `<div class="${isMulti ? 'bg-zinc-950/35' : ''}">${headerHtml}${rowsHtml}</div>`;
       }).join('');
     }
 
@@ -1044,7 +1103,7 @@
         }
       };
 
-      if (video.readyState >= 1) { await requestNow(); } 
+      if (video.readyState >= 1) { await requestNow(); }
       else { video.addEventListener('loadedmetadata', requestNow, { once: true }); pipRetryTimer = setTimeout(() => { wasInPiP = false; }, 4500); }
     }
 
@@ -1431,7 +1490,7 @@
     window.togglePiP = async () => {
       try {
         if (!currentVideoEl) return;
-        if (document.pictureInPictureElement) { wasInPiP = false; await document.exitPictureInPicture(); } 
+        if (document.pictureInPictureElement) { wasInPiP = false; await document.exitPictureInPicture(); }
         else if (document.pictureInPictureEnabled && currentVideoEl.requestPictureInPicture) { await currentVideoEl.requestPictureInPicture(); wasInPiP = true; }
       } catch (err) {}
     };
