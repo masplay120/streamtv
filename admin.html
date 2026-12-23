@@ -74,7 +74,7 @@
       <section class="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-6 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="font-bold text-base flex items-center gap-2 text-indigo-400">
-            <i class="fa-solid fa-wand-magic-sparkles"></i> Capturadores de Token
+            <i class="fa-solid fa-wand-magic-sparkles"></i> Capturadores de Token (Solo para players embed, NO para .m3u8 directos)
           </h2>
           <button type="button" id="btn-cancel-capturer" class="hidden text-xs bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded-lg">
             Cancelar edición
@@ -143,13 +143,6 @@
           <div>
             <label class="block text-xs text-zinc-400 mb-1">URL del Logo</label>
             <input type="url" id="ch-logo" placeholder="https://.../logo.png" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
-          </div>
-
-          <!-- NUEVO CAMPO: DOMINIO REFERER -->
-          <div>
-            <label class="block text-xs text-zinc-400 mb-1">Dominio Referer (Opcional)</label>
-            <input type="text" id="ch-referer" placeholder="https://dominio-del-stream.com/" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono">
-            <p class="text-[11px] text-zinc-500 mt-1">Si está vacío, se usa el dominio de la URL.</p>
           </div>
 
           <div class="md:col-span-2 lg:col-span-4">
@@ -318,32 +311,12 @@
     let testerHls = null;
     let testerTimeout = null;
 
-    const scanResults = new Map();
+    // Estado del escáner en memoria (NO escribe en Firestore)
+    const scanResults = new Map(); // id -> { status: 'ok'|'fail'|'testing', detail: string }
     let scanRunning = false;
     let scanAbortRequested = false;
-    let scanFilter = 'all';
+    let scanFilter = 'all'; // 'all' | 'ok' | 'fail'
     let scanActiveHls = null;
-
-    // ======================================================================
-    // FUNCIÓN UNIVERSAL PARA INYECTAR CABECERAS (REFERER / ORIGIN)
-    // ======================================================================
-    function setupHlsHeaders(xhr, requestUrl, forcedReferer = null) {
-        try {
-            let origin = forcedReferer;
-            if (!origin) {
-                // Si no hay referer forzado, usamos el dominio de la propia URL del stream
-                origin = new URL(requestUrl).origin + '/';
-            }
-            // Aseguramos que el Origin no tenga barra al final, pero el Referer sí
-            const cleanOrigin = origin.replace(/\/+$/, '');
-            
-            xhr.setRequestHeader('Referer', origin);
-            xhr.setRequestHeader('Origin', cleanOrigin);
-        } catch (e) {
-            console.warn("No se pudo parsear la URL para inyectar headers:", requestUrl);
-        }
-    }
-    // ======================================================================
 
     onAuthStateChanged(auth, (user) => {
       if (user) {
@@ -406,7 +379,7 @@
 
       const listEl = document.getElementById('capturers-list');
       if (!capturersCache.length) {
-        listEl.innerHTML = `<span class="text-zinc-500">No hay capturadores guardados.</span>`;
+        listEl.innerHTML = `<span class="text-zinc-500">No hay capturadores guardados. Solo se usarán para players embed que requieran token.</span>`;
       } else {
         listEl.innerHTML = capturersCache.map(c => `
           <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800">
@@ -553,19 +526,8 @@
       const fail = (msg) => { if (!settled) { settled = true; onFail(msg); } };
       const ok = () => { if (!settled) { settled = true; onOk(); } };
 
-      // OBTENER EL REFERER DEL CAMPO DEL FORMULARIO (Si existe)
-      const customReferer = document.getElementById('ch-referer')?.value.trim() || null;
-
       if (Hls.isSupported()) {
-        testerHls = new Hls({ 
-            enableWorker: true, 
-            manifestLoadingTimeOut: 10000, 
-            fragLoadingTimeOut: 12000,
-            xhrSetup: function(xhr, requestUrl) {
-                // INYECTAR CABECERAS DINÁMICAS
-                setupHlsHeaders(xhr, requestUrl, customReferer);
-            }
-        });
+        testerHls = new Hls({ enableWorker: true, manifestLoadingTimeOut: 10000, fragLoadingTimeOut: 12000 });
         testerHls.loadSource(url);
         testerHls.attachMedia(video);
         testerHls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -670,7 +632,7 @@
               () => {
                 clearTimeout(testerTimeout);
                 setTesterStatus('🟡 PROXY OK', 'bg-amber-500/20 text-amber-300',
-                  diagLines.join('\n') + '\n\n🟡 Solo funciona vía proxy.',
+                  diagLines.join('\n') + '\n\n🟡 Solo funciona vía proxy. El index usará el proxy del Worker. Con muchos usuarios puede bloquearse por IP de Cloudflare.',
                   'HLS PROXY');
               },
               (msg2) => {
@@ -691,15 +653,15 @@
       }
     };
 
-    ['ch-source-mode', 'ch-capturer-id', 'ch-source-url', 'ch-referer'].forEach(id => {
+    ['ch-source-mode', 'ch-capturer-id', 'ch-source-url'].forEach(id => {
       document.getElementById(id).addEventListener('input', syncModeUI);
       document.getElementById(id).addEventListener('change', syncModeUI);
     });
 
     // ================================================================
-    // ESCÁNER DE CANALES EN LOTE
+    // ESCÁNER DE CANALES EN LOTE (canal por canal, máx 7s por canal)
     // ================================================================
-    function probeHlsUrl(url, timeoutMs, forcedReferer = null) {
+    function probeHlsUrl(url, timeoutMs) {
       return new Promise((resolve) => {
         const video = document.getElementById('scan-hidden-video');
         let settled = false;
@@ -729,11 +691,7 @@
               manifestLoadingTimeOut: Math.max(2000, timeoutMs - 500),
               manifestLoadingMaxRetry: 0,
               levelLoadingMaxRetry: 0,
-              fragLoadingMaxRetry: 0,
-              xhrSetup: function(xhr, requestUrl) {
-                  // INYECTAR CABECERAS TAMBIÉN EN EL ESCÁNER
-                  setupHlsHeaders(xhr, requestUrl, forcedReferer);
-              }
+              fragLoadingMaxRetry: 0
             });
             scanActiveHls.on(Hls.Events.MANIFEST_PARSED, () => finish(true, 'HLS OK'));
             scanActiveHls.on(Hls.Events.ERROR, (_, data) => {
@@ -762,11 +720,9 @@
       const sourceUrl = (ch.sourceUrl || ch.url || '').trim();
       if (!sourceUrl) return { status: 'fail', detail: 'Sin URL' };
 
-      // OBTENER EL REFERER GUARDADO EN FIREBASE PARA ESTE CANAL
-      const channelReferer = ch.referer || null;
-
       const mode = ch.sourceMode === 'capturer' ? 'capturer' : 'direct';
 
+      // Modo capturador (usa el capturador ya guardado en el panel)
       if (mode === 'capturer') {
         const cap = capturersCache.find(c => c.id === ch.capturerId) || capturersCache[0];
         if (!cap) return { status: 'fail', detail: 'Sin capturador' };
@@ -784,30 +740,32 @@
         }
 
         if (captured.directUrl) {
-          const resDirect = await probeHlsUrl(captured.directUrl, remainingMs(), channelReferer);
+          const resDirect = await probeHlsUrl(captured.directUrl, remainingMs());
           if (resDirect.ok) return { status: 'ok', detail: 'Directa OK' };
           if (captured.proxyUrl && Date.now() - startedAt < MAX_MS - 800) {
-            const resProxy = await probeHlsUrl(captured.proxyUrl, remainingMs(), channelReferer);
+            const resProxy = await probeHlsUrl(captured.proxyUrl, remainingMs());
             if (resProxy.ok) return { status: 'ok', detail: 'Proxy OK' };
             return { status: 'fail', detail: resProxy.detail };
           }
           return { status: 'fail', detail: resDirect.detail };
         }
 
-        const resProxy = await probeHlsUrl(captured.proxyUrl, remainingMs(), channelReferer);
+        const resProxy = await probeHlsUrl(captured.proxyUrl, remainingMs());
         return resProxy.ok
           ? { status: 'ok', detail: 'Proxy OK' }
           : { status: 'fail', detail: resProxy.detail };
       }
 
+      // Modo directo
       const type = detectStreamType(sourceUrl, ch.type);
       if (type === 'hls') {
-        const res = await probeHlsUrl(sourceUrl, MAX_MS, channelReferer);
+        const res = await probeHlsUrl(sourceUrl, MAX_MS);
         return res.ok
           ? { status: 'ok', detail: 'HLS OK' }
           : { status: 'fail', detail: res.detail };
       }
 
+      // Embed / YouTube / Twitch / Dailymotion / DASH: chequeo básico de red (sin falsos negativos por iframe)
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), MAX_MS);
       try {
@@ -1020,7 +978,6 @@
         type: document.getElementById('ch-type').value,
         order: Number(document.getElementById('ch-order').value) || 99,
         logo: document.getElementById('ch-logo').value.trim(),
-        referer: document.getElementById('ch-referer').value.trim(), // <--- NUEVO CAMPO GUARDADO
         sourceMode: mode,
         sourceUrl,
         capturerId: mode === 'capturer' && cap ? cap.id : '',
@@ -1046,7 +1003,6 @@
       document.getElementById('ch-order').value = ch.order || 1;
       document.getElementById('ch-type').value = ch.type || 'auto';
       document.getElementById('ch-logo').value = ch.logo || '';
-      document.getElementById('ch-referer').value = ch.referer || ''; // <--- CARGAR EL REFERER AL EDITAR
       document.getElementById('ch-source-url').value = ch.sourceUrl || ch.url || '';
       document.getElementById('form-title').innerHTML = `<i class="fa-solid fa-pen"></i> Editando: ${ch.name}`;
       document.getElementById('save-ch-btn').textContent = 'Actualizar Canal';
