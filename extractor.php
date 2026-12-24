@@ -1,6 +1,6 @@
 <?php
 // ==========================================
-// 1. PREVENCIÓN DE ERRORES QUE ROMPEN EL JSON
+// 1. CONFIGURACIÓN Y CORS
 // ==========================================
 error_reporting(0);
 ini_set('display_errors', 0);
@@ -86,7 +86,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'proxy') {
 }
 
 // ==========================================
-// 3. RUTA: EXTRACTOR DE YOUTUBE (/?url=...)
+// 3. RUTA: EXTRACTOR VÍA API INTERNA DE YOUTUBE
 // ==========================================
 $targetUrl = $_GET['url'] ?? '';
 
@@ -97,17 +97,29 @@ if (!$targetUrl) {
 }
 
 // Extraer el ID del video
-$videoId = '';
-if (preg_match('/(?:v=|\/embed\/|\/v\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/', $targetUrl, $matches)) {
-    $videoId = $matches[1];
-} else {
+if (!preg_match('/(?:v=|\/embed\/|\/v\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/', $targetUrl, $matches)) {
     http_response_code(400);
     echo json_encode(['success' => false, 'error' => 'No se pudo extraer un ID de video de YouTube válido']);
     exit;
 }
+$videoId = $matches[1];
 
-// URL de watch con parámetros para evitar pantallas intermedias
-$watchUrl = 'https://www.youtube.com/watch?v=' . $videoId . '&bpctr=9999999999&has_verified=1';
+// 🚀 MÉTODO PROFESIONAL: Usar la API interna de YouTube (youtubei/v1/player)
+// El cliente 'TVHTML5' es el más efectivo para evitar bloqueos y obtener streams HLS directamente
+$apiUrl = 'https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
+
+$payload = json_encode([
+    'videoId' => $videoId,
+    'context' => [
+        'client' => [
+            'clientName' => 'TVHTML5',
+            'clientVersion' => '7.20231024.01.00',
+            'hl' => 'es',
+            'gl' => 'US',
+            'userAgent' => 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version'
+        ]
+    ]
+]);
 
 if (!function_exists('curl_init')) {
     http_response_code(500);
@@ -116,82 +128,67 @@ if (!function_exists('curl_init')) {
 }
 
 $ch = curl_init();
-curl_setopt($ch, CURLOPT_URL, $watchUrl);
+curl_setopt($ch, CURLOPT_URL, $apiUrl);
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+curl_setopt($ch, CURLOPT_POST, true);
+curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
 curl_setopt($ch, CURLOPT_HTTPHEADER, [
-    'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-    'Accept-Language: en-US,en;q=0.9',
-    'Referer: https://www.youtube.com/',
-    // 🚨 CLAVE: Cookies de consentimiento para evitar que YouTube sirva una página vacía
-    'Cookie: CONSENT=YES+1; SOCS=CAISNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMwODI5LjA3X3AxGgJlcyAyGgJlcyAaAmVzIAA'
+    'Content-Type: application/json',
+    'User-Agent: Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version',
+    'Accept: application/json'
 ]);
 curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
 curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
-curl_setopt($ch, CURLOPT_ENCODING, ''); // Soporte para gzip/deflate
 
-$html = curl_exec($ch);
+$response = curl_exec($ch);
 $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 curl_close($ch);
 
-if (!$html || $httpCode >= 400) {
+if (!$response || $httpCode >= 400) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'No se pudo obtener la página de YouTube. Código HTTP: ' . $httpCode]);
+    echo json_encode(['success' => false, 'error' => 'Fallo al conectar con la API de YouTube. Código HTTP: ' . $httpCode]);
     exit;
 }
 
-// ✅ REGEX ULTRA-ROBUSTA: Captura desde el primer '{' hasta el último '}' antes de ';' o '</script>'
-$jsonData = null;
-if (preg_match('/ytInitialPlayerResponse\s*=\s*(\{.*\})\s*;\s*(?:var\s+meta|<\/script>)/s', $html, $matches)) {
-    $jsonData = json_decode($matches[1], true);
-} elseif (preg_match('/ytInitialPlayerResponse\s*=\s*(\{.*\});/s', $html, $matches)) {
-    $jsonData = json_decode($matches[1], true);
+$data = json_decode($response, true);
+
+if (!$data) {
+    http_response_code(500);
+    echo json_encode(['success' => false, 'error' => 'La respuesta de YouTube no es un JSON válido.']);
+    exit;
 }
 
-if (!$jsonData) {
+// Verificar si YouTube bloqueó el video (ej: "This live stream will begin soon")
+if (isset($data['playabilityStatus']) && $data['playabilityStatus']['status'] !== 'OK') {
+    http_response_code(403);
+    echo json_encode([
+        'success' => false,
+        'error' => 'YouTube bloqueó el acceso: ' . ($data['playabilityStatus']['reason'] ?? 'Motivo desconocido'),
+        'video_id' => $videoId,
+        'status' => $data['playabilityStatus']['status']
+    ]);
+    exit;
+}
+
+if (!isset($data['streamingData'])) {
     http_response_code(404);
     echo json_encode([
-        'success' => false, 
-        'error' => 'No se pudo extraer el JSON del reproductor. YouTube puede haber cambiado su estructura o bloqueado la solicitud.',
+        'success' => false,
+        'error' => 'No se encontró streamingData. El video puede ser solo DASH o no estar disponible.',
         'video_id' => $videoId
     ]);
     exit;
 }
 
-// 🚨 DETECTOR DE BLOQUEOS DE YOUTUBE (Te dirá exactamente por qué falla)
-if (isset($jsonData['playabilityStatus']) && $jsonData['playabilityStatus']['status'] !== 'OK') {
-    $reason = $jsonData['playabilityStatus']['reason'] ?? 'Motivo desconocido';
-    http_response_code(403);
-    echo json_encode([
-        'success' => false,
-        'error' => 'YouTube bloqueó el acceso: ' . $reason,
-        'video_id' => $videoId,
-        'status' => $jsonData['playabilityStatus']['status']
-    ]);
-    exit;
-}
-
-if (!isset($jsonData['streamingData'])) {
-    http_response_code(404);
-    echo json_encode([
-        'success' => false,
-        'error' => 'No se encontró streamingData. El video puede ser solo DASH, o YouTube requiere poToken para este stream específico.',
-        'video_id' => $videoId,
-        'is_live' => isset($jsonData['playabilityStatus']['liveStreamability'])
-    ]);
-    exit;
-}
-
-$hlsManifestUrl = $jsonData['streamingData']['hlsManifestUrl'] ?? null;
+$hlsManifestUrl = $data['streamingData']['hlsManifestUrl'] ?? null;
 
 if (!$hlsManifestUrl) {
     http_response_code(404);
     echo json_encode([
         'success' => false,
-        'error' => 'YouTube no proporciona un stream HLS (m3u8) para este video. Solo está disponible en formato DASH.',
+        'error' => 'No se encontró URL HLS (m3u8). YouTube solo ofrece formato DASH para este contenido específico.',
         'video_id' => $videoId,
-        'is_live' => isset($jsonData['playabilityStatus']['liveStreamability'])
+        'is_live' => isset($data['playabilityStatus']['liveStreamability'])
     ]);
     exit;
 }
@@ -206,8 +203,8 @@ $result = [
     'success' => true,
     'target' => $targetUrl,
     'video_id' => $videoId,
-    'title' => $jsonData['videoDetails']['title'] ?? 'Desconocido',
-    'is_live' => isset($jsonData['playabilityStatus']['liveStreamability']),
+    'title' => $data['videoDetails']['title'] ?? 'Desconocido',
+    'is_live' => isset($data['playabilityStatus']['liveStreamability']),
     'direct_url' => $hlsManifestUrl,
     'url' => $proxiedHlsUrl, // URL RECOMENDADA PARA TU PLAYER
     'sid' => null,
