@@ -1,7 +1,10 @@
 <?php
 // ==========================================
-// CONFIGURACIÓN DE CABECERAS CORS
+// 1. PREVENCIÓN DE ERRORES QUE ROMPEN EL JSON
 // ==========================================
+error_reporting(0);
+ini_set('display_errors', 0);
+
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS, HEAD');
 header('Access-Control-Allow-Headers: Range, Referer, User-Agent, Origin, Content-Type');
@@ -13,7 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 // ==========================================
-// RUTA 2: PROXY INVERSO (Para reproducir el M3U8)
+// 2. RUTA: PROXY INVERSO (Para reproducir el M3U8)
 // ==========================================
 if (isset($_GET['action']) && $_GET['action'] === 'proxy') {
     $target = $_GET['target'] ?? '';
@@ -25,13 +28,18 @@ if (isset($_GET['action']) && $_GET['action'] === 'proxy') {
         exit;
     }
 
-    // Decodificar la URL si viene codificada
     $target = urldecode($target);
     $referer = urldecode($referer);
 
+    if (!function_exists('curl_init')) {
+        http_response_code(500);
+        echo json_encode(['error' => 'La extensión cURL no está habilitada en este servidor PHP.']);
+        exit;
+    }
+
     $ch = curl_init();
     curl_setopt($ch, CURLOPT_URL, $target);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, false); // Stream directo para no saturar memoria
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, false); // Stream directo para no saturar RAM
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     curl_setopt($ch, CURLOPT_USERAGENT, $_SERVER['HTTP_USER_AGENT'] ?? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
@@ -51,7 +59,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'proxy') {
 
     curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
-    // Función para interceptar y reenviar solo las cabeceras útiles del origen
+    // Interceptar y reenviar solo las cabeceras útiles del origen
     curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($curl, $header) {
         $len = strlen($header);
         $parts = explode(':', $header, 2);
@@ -67,7 +75,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'proxy') {
         return $len;
     });
 
-    // Ejecutar y emitir directamente al cliente
     curl_exec($ch);
     
     if (curl_errno($ch)) {
@@ -80,7 +87,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'proxy') {
 }
 
 // ==========================================
-// RUTA 1: EXTRACTOR DE YOUTUBE (/?url=...)
+// 3. RUTA: EXTRACTOR DE YOUTUBE (/?url=...)
 // ==========================================
 $targetUrl = $_GET['url'] ?? '';
 
@@ -90,7 +97,7 @@ if (!$targetUrl) {
     exit;
 }
 
-// 1. Extraer el ID del video de YouTube
+// Extraer el ID del video de YouTube
 $videoId = '';
 if (preg_match('/(?:v=|\/embed\/|\/v\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/', $targetUrl, $matches)) {
     $videoId = $matches[1];
@@ -100,8 +107,14 @@ if (preg_match('/(?:v=|\/embed\/|\/v\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/', $targe
     exit;
 }
 
-// 2. URL oficial de watch con parámetros para evitar pantallas intermedias
+// URL oficial con parámetros para evitar pantallas intermedias de verificación
 $watchUrl = 'https://www.youtube.com/watch?v=' . $videoId . '&bpctr=9999999999&has_verified=1';
+
+if (!function_exists('curl_init')) {
+    http_response_code(500);
+    echo json_encode(['success' => false, 'error' => 'La extensión cURL no está habilitada en este servidor PHP.']);
+    exit;
+}
 
 $ch = curl_init();
 curl_setopt($ch, CURLOPT_URL, $watchUrl);
@@ -114,23 +127,29 @@ curl_setopt($ch, CURLOPT_HTTPHEADER, [
     'Referer: https://www.youtube.com/'
 ]);
 curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
 
 $html = curl_exec($ch);
 $resolvedUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 curl_close($ch);
 
-if (!$html) {
+if (!$html || $httpCode >= 400) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'No se pudo obtener la página de YouTube']);
+    echo json_encode(['success' => false, 'error' => 'No se pudo obtener la página de YouTube. Código HTTP: ' . $httpCode]);
     exit;
 }
 
-// 3. Extraer el JSON inicial del reproductor (ytInitialPlayerResponse)
-$jsonData = null;
-if (preg_match('/ytInitialPlayerResponse\s*=\s*({.+?})\s*;\s*(?:var\s+meta|<\/script>)/s', $html, $matches)) {
-    // Limpiar posibles caracteres de control al final del JSON
-    $jsonStr = rtrim($matches[1], " \t\n\r\0\x0B;");
+// ✅ REGEX CORREGIDA: Las llaves {} ahora están escapadas (\{ \}) para evitar el Error 500 de compilación PCRE
+if (preg_match('/ytInitialPlayerResponse\s*=\s*(\{.*\})\s*;\s*(?:var\s+meta|<\/script>)/s', $html, $matches)) {
+    $jsonStr = $matches[1];
     $jsonData = json_decode($jsonStr, true);
+} else {
+    // Fallback por si la estructura de YouTube cambia ligeramente
+    if (preg_match('/ytInitialPlayerResponse\s*=\s*(\{.*?\})\s*;/s', $html, $matches)) {
+         $jsonStr = $matches[1];
+         $jsonData = json_decode($jsonStr, true);
+    }
 }
 
 if (!$jsonData || !isset($jsonData['streamingData'])) {
@@ -143,9 +162,7 @@ if (!$jsonData || !isset($jsonData['streamingData'])) {
     exit;
 }
 
-// 4. Buscar la URL HLS (m3u8)
 $hlsManifestUrl = $jsonData['streamingData']['hlsManifestUrl'] ?? null;
-$dashManifestUrl = $jsonData['streamingData']['dashManifestUrl'] ?? null;
 
 if (!$hlsManifestUrl) {
     http_response_code(404);
@@ -153,14 +170,14 @@ if (!$hlsManifestUrl) {
         'success' => false,
         'error' => 'YouTube no proporciona un stream HLS (m3u8) para este video. Solo está disponible en formato DASH.',
         'video_id' => $videoId,
-        'is_live' => $jsonData['playabilityStatus']?.['liveStreamability'] ? true : false
+        'is_live' => isset($jsonData['playabilityStatus']['liveStreamability'])
     ]);
     exit;
 }
 
-// 5. Construir la respuesta
+// Construir la respuesta final
 $currentDomain = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? "https" : "http") . "://" . $_SERVER['HTTP_HOST'];
-$scriptName = strtok($_SERVER['REQUEST_URI'], '?'); // Nombre del archivo actual
+$scriptName = strtok($_SERVER['REQUEST_URI'], '?');
 
 $proxiedHlsUrl = $currentDomain . $scriptName . '?action=proxy&target=' . urlencode($hlsManifestUrl) . '&ref=' . urlencode('https://www.youtube.com/');
 
@@ -172,7 +189,7 @@ $result = [
     'title' => $jsonData['videoDetails']['title'] ?? 'Desconocido',
     'is_live' => isset($jsonData['playabilityStatus']['liveStreamability']),
     'direct_url' => $hlsManifestUrl,
-    'url' => $proxiedHlsUrl, // URL para tu player (recomendada)
+    'url' => $proxiedHlsUrl, // URL RECOMENDADA PARA TU PLAYER
     'sid' => null,
     'all_urls' => [$proxiedHlsUrl],
     'count' => 1,
