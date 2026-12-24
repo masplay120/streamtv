@@ -33,7 +33,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'proxy') {
 
     if (!function_exists('curl_init')) {
         http_response_code(500);
-        echo json_encode(['error' => 'La extensión cURL no está habilitada en este servidor PHP.']);
+        echo json_encode(['error' => 'La extensión cURL no está habilitada en este servidor.']);
         exit;
     }
 
@@ -49,10 +49,9 @@ if (isset($_GET['action']) && $_GET['action'] === 'proxy') {
         'Referer: ' . $referer,
         'Origin: https://www.youtube.com',
         'Accept: */*',
-        'Accept-Language: en-US,en;q=0.5'
+        'Accept-Language: en-US,en;q=0.9'
     ];
 
-    // Forward del header Range para segmentos de video (.ts)
     if (isset($_SERVER['HTTP_RANGE'])) {
         $headers[] = 'Range: ' . $_SERVER['HTTP_RANGE'];
     }
@@ -97,7 +96,7 @@ if (!$targetUrl) {
     exit;
 }
 
-// Extraer el ID del video de YouTube
+// Extraer el ID del video
 $videoId = '';
 if (preg_match('/(?:v=|\/embed\/|\/v\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/', $targetUrl, $matches)) {
     $videoId = $matches[1];
@@ -107,12 +106,12 @@ if (preg_match('/(?:v=|\/embed\/|\/v\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/', $targe
     exit;
 }
 
-// URL oficial con parámetros para evitar pantallas intermedias de verificación
+// URL de watch con parámetros para evitar pantallas intermedias
 $watchUrl = 'https://www.youtube.com/watch?v=' . $videoId . '&bpctr=9999999999&has_verified=1';
 
 if (!function_exists('curl_init')) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'La extensión cURL no está habilitada en este servidor PHP.']);
+    echo json_encode(['success' => false, 'error' => 'La extensión cURL no está habilitada.']);
     exit;
 }
 
@@ -122,15 +121,17 @@ curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
 curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
 curl_setopt($ch, CURLOPT_HTTPHEADER, [
-    'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-    'Accept-Language: en-US,en;q=0.5',
-    'Referer: https://www.youtube.com/'
+    'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+    'Accept-Language: en-US,en;q=0.9',
+    'Referer: https://www.youtube.com/',
+    // 🚨 CLAVE: Cookies de consentimiento para evitar que YouTube sirva una página vacía
+    'Cookie: CONSENT=YES+1; SOCS=CAISNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMwODI5LjA3X3AxGgJlcyAyGgJlcyAaAmVzIAA'
 ]);
 curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
 curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+curl_setopt($ch, CURLOPT_ENCODING, ''); // Soporte para gzip/deflate
 
 $html = curl_exec($ch);
-$resolvedUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
 $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 curl_close($ch);
 
@@ -140,24 +141,44 @@ if (!$html || $httpCode >= 400) {
     exit;
 }
 
-// ✅ REGEX CORREGIDA: Las llaves {} ahora están escapadas (\{ \}) para evitar el Error 500 de compilación PCRE
+// ✅ REGEX ULTRA-ROBUSTA: Captura desde el primer '{' hasta el último '}' antes de ';' o '</script>'
+$jsonData = null;
 if (preg_match('/ytInitialPlayerResponse\s*=\s*(\{.*\})\s*;\s*(?:var\s+meta|<\/script>)/s', $html, $matches)) {
-    $jsonStr = $matches[1];
-    $jsonData = json_decode($jsonStr, true);
-} else {
-    // Fallback por si la estructura de YouTube cambia ligeramente
-    if (preg_match('/ytInitialPlayerResponse\s*=\s*(\{.*?\})\s*;/s', $html, $matches)) {
-         $jsonStr = $matches[1];
-         $jsonData = json_decode($jsonStr, true);
-    }
+    $jsonData = json_decode($matches[1], true);
+} elseif (preg_match('/ytInitialPlayerResponse\s*=\s*(\{.*\});/s', $html, $matches)) {
+    $jsonData = json_decode($matches[1], true);
 }
 
-if (!$jsonData || !isset($jsonData['streamingData'])) {
+if (!$jsonData) {
     http_response_code(404);
     echo json_encode([
         'success' => false, 
-        'error' => 'No se encontró streamingData. El video puede ser privado, solo para miembros, o YouTube bloqueó la extracción.',
+        'error' => 'No se pudo extraer el JSON del reproductor. YouTube puede haber cambiado su estructura o bloqueado la solicitud.',
         'video_id' => $videoId
+    ]);
+    exit;
+}
+
+// 🚨 DETECTOR DE BLOQUEOS DE YOUTUBE (Te dirá exactamente por qué falla)
+if (isset($jsonData['playabilityStatus']) && $jsonData['playabilityStatus']['status'] !== 'OK') {
+    $reason = $jsonData['playabilityStatus']['reason'] ?? 'Motivo desconocido';
+    http_response_code(403);
+    echo json_encode([
+        'success' => false,
+        'error' => 'YouTube bloqueó el acceso: ' . $reason,
+        'video_id' => $videoId,
+        'status' => $jsonData['playabilityStatus']['status']
+    ]);
+    exit;
+}
+
+if (!isset($jsonData['streamingData'])) {
+    http_response_code(404);
+    echo json_encode([
+        'success' => false,
+        'error' => 'No se encontró streamingData. El video puede ser solo DASH, o YouTube requiere poToken para este stream específico.',
+        'video_id' => $videoId,
+        'is_live' => isset($jsonData['playabilityStatus']['liveStreamability'])
     ]);
     exit;
 }
@@ -184,7 +205,6 @@ $proxiedHlsUrl = $currentDomain . $scriptName . '?action=proxy&target=' . urlenc
 $result = [
     'success' => true,
     'target' => $targetUrl,
-    'resolved_page' => $resolvedUrl,
     'video_id' => $videoId,
     'title' => $jsonData['videoDetails']['title'] ?? 'Desconocido',
     'is_live' => isset($jsonData['playabilityStatus']['liveStreamability']),
