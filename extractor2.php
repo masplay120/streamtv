@@ -1,29 +1,29 @@
 <?php
-// extractor2.php - Versión mejorada con headers de navegador real
+// extractor2.php - Versión definitiva con diagnóstico
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
 header("Access-Control-Allow-Headers: Content-Type, Authorization");
 header("Content-Type: application/json; charset=utf-8");
 
-// Obtener la URL del player
+// 1. Obtener y decodificar la URL
 $playerUrl = isset($_GET['url']) ? trim($_GET['url']) : '';
-$debugMode = isset($_GET['debug']) && $_GET['debug'] == '1';
-
-// Decodificar entidades HTML
 $playerUrl = htmlspecialchars_decode($playerUrl);
+$debugMode = isset($_GET['debug']) && $_GET['debug'] == '1';
 
 if (empty($playerUrl) || !filter_var($playerUrl, FILTER_VALIDATE_URL)) {
     echo json_encode([
         "status" => "error",
-        "message" => "URL no válida o faltante. Ejemplo: ?url=https://deportes.ksdjugfssddeports.com/stream.php?canal=foxsports"
+        "message" => "URL no válida. Usa: ?url=https://...",
+        "direct_url" => "",
+        "proxy_url" => "",
+        "SID" => "ninguno"
     ]);
     exit;
 }
 
-// Configurar cURL con headers EXACTOS del navegador Chrome
+// 2. Configurar cURL con headers EXACTOS de Chrome (los que me pasaste)
 $ch = curl_init();
 
-// Headers del navegador real (copiados de tu cURL)
 $headers = [
     'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
     'Accept-Language: es-AR,es-419;q=0.9,es;q=0.8',
@@ -43,102 +43,104 @@ curl_setopt_array($ch, [
     CURLOPT_URL            => $playerUrl,
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_FOLLOWLOCATION => true,
-    CURLOPT_MAXREDIRS      => 5,
-    CURLOPT_TIMEOUT        => 20,
+    CURLOPT_MAXREDIRS      => 10,
+    CURLOPT_TIMEOUT        => 25,
+    CURLOPT_CONNECTTIMEOUT => 10,
     CURLOPT_SSL_VERIFYPEER => false,
     CURLOPT_SSL_VERIFYHOST => false,
     CURLOPT_HTTPHEADER     => $headers,
-    CURLOPT_ENCODING       => '', // Aceptar gzip/deflate
+    CURLOPT_ENCODING       => '', // Aceptar gzip/deflate/brotli
+    CURLOPT_COOKIEFILE     => '', // Manejar cookies
 ]);
 
 $response = curl_exec($ch);
 $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+$contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+$responseSize = strlen($response);
 curl_close($ch);
 
 $directUrl = "";
 $debugInfo = [];
 
-if ($response && $httpCode >= 200 && $httpCode < 400) {
+// 3. Diagnóstico inicial
+if (!$response || $httpCode >= 400) {
+    $debugInfo[] = "❌ Error HTTP: Código $httpCode";
+    $debugInfo[] = "Tamaño respuesta: $responseSize bytes";
+} else {
+    $debugInfo[] = "✅ Respuesta recibida: $responseSize bytes";
+    $debugInfo[] = "Content-Type: $contentType";
+    $debugInfo[] = "URL final: $finalUrl";
     
-    // MÉTODO 1: Buscar "const src = "...m3u8..."
+    // MÉTODO 1: Buscar el patrón EXACTO del HTML que compartiste
+    // const src = "https://...m3u8?token=..."
     if (preg_match('/const\s+src\s*=\s*["\']([^"\']+\.m3u8[^"\']*)["\']/i', $response, $matches)) {
         $directUrl = $matches[1];
-        $debugInfo[] = "Método 1 (const src): ÉXITO";
+        $debugInfo[] = "🎯 Método 1 (const src): ÉXITO";
     }
-    // MÉTODO 2: Buscar "var src = "...m3u8..."
-    else if (preg_match('/var\s+src\s*=\s*["\']([^"\']+\.m3u8[^"\']*)["\']/i', $response, $matches)) {
+    // MÉTODO 2: Buscar con var o let
+    else if (preg_match('/(?:var|let)\s+src\s*=\s*["\']([^"\']+\.m3u8[^"\']*)["\']/i', $response, $matches)) {
         $directUrl = $matches[1];
-        $debugInfo[] = "Método 2 (var src): ÉXITO";
+        $debugInfo[] = "🎯 Método 2 (var/let src): ÉXITO";
     }
     // MÉTODO 3: Buscar cualquier URL m3u8 con token
     else if (preg_match('/(https?:\/\/[^\s"\'<>]+\.m3u8\?token=[^\s"\'<>]+)/i', $response, $matches)) {
         $directUrl = $matches[1];
-        $debugInfo[] = "Método 3 (m3u8?token=): ÉXITO";
+        $debugInfo[] = "🎯 Método 3 (m3u8?token=): ÉXITO";
     }
-    // MÉTODO 4: Buscar cualquier URL m3u8 (con o sin parámetros)
-    else if (preg_match('/(https?:\/\/[^\s"\'<>]+\.m3u8(?:[?][^\s"\'<>]*)?)/i', $response, $matches)) {
+    // MÉTODO 4: Buscar cualquier URL m3u8
+    else if (preg_match('/(https?:\/\/[^\s"\'<>]+\.m3u8(?:\?[^\s"\'<>]*)?)/i', $response, $matches)) {
         $directUrl = $matches[1];
-        $debugInfo[] = "Método 4 (cualquier m3u8): ÉXITO";
+        $debugInfo[] = "🎯 Método 4 (cualquier m3u8): ÉXITO";
     }
-    // MÉTODO 5: Buscar en Base64
-    else if (preg_match_all('/atob\([\'"]([A-Za-z0-9+\/=]+)[\'"]\)/i', $response, $b64_matches)) {
-        foreach ($b64_matches[1] as $encoded) {
-            $decoded = base64_decode($encoded);
-            if (strpos($decoded, '.m3u8') !== false) {
-                if (preg_match('/(https?:\/\/[^\s"\'<>]+\.m3u8(?:\?[^\s"\'<>]*)?)/i', $decoded, $clean)) {
-                    $directUrl = $clean[1];
-                    $debugInfo[] = "Método 5 (Base64): ÉXITO";
-                    break;
-                }
-            }
-        }
-    }
-    
-    // Si la URL final de cURL ES el m3u8
-    if (empty($directUrl) && strpos($finalUrl, '.m3u8') !== false) {
+    // MÉTODO 5: Si la URL final ES el m3u8
+    else if (strpos($finalUrl, '.m3u8') !== false) {
         $directUrl = $finalUrl;
-        $debugInfo[] = "Método 6 (URL final): ÉXITO";
+        $debugInfo[] = "🎯 Método 5 (URL final): ÉXITO";
+    }
+    else {
+        $debugInfo[] = "❌ Ningún método funcionó";
+        
+        // Verificar si es página de bloqueo
+        if (stripos($response, 'cloudflare') !== false || stripos($response, 'challenge') !== false) {
+            $debugInfo[] = "⚠️ Detectado: Posible bloqueo de Cloudflare";
+        }
+        if (stripos($response, 'captcha') !== false || stripos($response, 'robot') !== false) {
+            $debugInfo[] = "⚠️ Detectado: Posible CAPTCHA";
+        }
+        if ($responseSize < 5000) {
+            $debugInfo[] = "⚠️ Respuesta muy pequeña - probablemente página de error/bloqueo";
+        }
     }
 }
 
-// Preparar respuesta
-if (!empty($directUrl)) {
-    $result = [
-        "status" => "success",
-        "direct_url" => $directUrl,
-        "proxy_url" => "",
-        "SID" => "ninguno",
-        "message" => "🟢 URL extraída exitosamente. El token es válido al momento de la petición."
-    ];
-} else {
-    $result = [
-        "status" => "failed",
-        "direct_url" => "",
-        "proxy_url" => "",
-        "SID" => "ninguno",
-        "message" => "🔴 No se encontró la URL .m3u8. El sitio pudo haber cambiado o bloqueado cURL."
+// 4. Construir respuesta
+$result = [
+    "status" => !empty($directUrl) ? "success" : "failed",
+    "direct_url" => $directUrl,
+    "proxy_url" => "",
+    "SID" => "ninguno",
+    "message" => !empty($directUrl) 
+        ? "🟢 URL extraída exitosamente" 
+        : "🔴 No se encontró la URL .m3u8"
+];
+
+// 5. Añadir debug si está activado
+if ($debugMode) {
+    $result['debug'] = [
+        'http_code' => $httpCode,
+        'final_url' => $finalUrl,
+        'content_type' => $contentType,
+        'response_size' => $responseSize,
+        'methods_tried' => $debugInfo,
+        'response_preview' => substr($response, 0, 3000) // Primeros 3000 caracteres
     ];
     
-    // Añadir información de debug si está activado
-    if ($debugMode) {
-        $result['debug'] = [
-            'http_code' => $httpCode,
-            'final_url' => $finalUrl,
-            'response_length' => strlen($response),
-            'methods_tried' => $debugInfo,
-            'response_sample' => substr($response, 0, 2000) // Primeros 2000 caracteres
-        ];
-        
-        // Buscar si hay algún script con "src" en el HTML
-        if (preg_match_all('/<script[^>]*>([\s\S]*?)<\/script>/i', $response, $scripts)) {
-            $result['debug']['scripts_found'] = count($scripts[1]);
-            foreach ($scripts[1] as $idx => $script) {
-                if (strpos($script, 'm3u8') !== false || strpos($script, 'const src') !== false) {
-                    $result['debug']['script_with_m3u8_' . $idx] = substr($script, 0, 500);
-                }
-            }
-        }
+    // Buscar si hay algún "m3u8" en la respuesta
+    if (preg_match_all('/m3u8/i', $response, $m3u8Matches)) {
+        $result['debug']['m3u8_occurrences'] = count($m3u8Matches[0]);
+    } else {
+        $result['debug']['m3u8_occurrences'] = 0;
     }
 }
 
