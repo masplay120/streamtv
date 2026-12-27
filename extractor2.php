@@ -1,5 +1,5 @@
 <?php
-// extractor2.php - Versión definitiva con diagnóstico
+// extractor2.php - VERSIÓN DEFINITIVA CON DEBUG COMPLETO
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
 header("Access-Control-Allow-Headers: Content-Type, Authorization");
@@ -21,36 +21,43 @@ if (empty($playerUrl) || !filter_var($playerUrl, FILTER_VALIDATE_URL)) {
     exit;
 }
 
-// 2. Configurar cURL con headers EXACTOS de Chrome (los que me pasaste)
+// 2. Configurar cURL con headers EXACTOS de Chrome
 $ch = curl_init();
 
+// Headers completos del navegador Chrome
 $headers = [
-    'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
-    'Accept-Language: es-AR,es-419;q=0.9,es;q=0.8',
+    'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+    'Accept-Language: es-ES,es;q=0.9,en;q=0.8',
+    'Accept-Encoding: gzip, deflate, br',
     'Connection: keep-alive',
+    'Upgrade-Insecure-Requests: 1',
+    'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Sec-Ch-Ua: "Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
+    'Sec-Ch-Ua-Mobile: ?0',
+    'Sec-Ch-Ua-Platform: "Windows"',
     'Sec-Fetch-Dest: document',
     'Sec-Fetch-Mode: navigate',
     'Sec-Fetch-Site: none',
-    'Sec-Fetch-User: ?1',
-    'Upgrade-Insecure-Requests: 1',
-    'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36',
-    'sec-ch-ua: "Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"',
-    'sec-ch-ua-mobile: ?0',
-    'sec-ch-ua-platform: "Windows"'
+    'Sec-Fetch-User: ?1'
 ];
+
+// Configurar cookies temporales
+$cookieFile = tempnam(sys_get_temp_dir(), 'curl_cookie_');
 
 curl_setopt_array($ch, [
     CURLOPT_URL            => $playerUrl,
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_FOLLOWLOCATION => true,
     CURLOPT_MAXREDIRS      => 10,
-    CURLOPT_TIMEOUT        => 25,
-    CURLOPT_CONNECTTIMEOUT => 10,
+    CURLOPT_TIMEOUT        => 30,
+    CURLOPT_CONNECTTIMEOUT => 15,
     CURLOPT_SSL_VERIFYPEER => false,
     CURLOPT_SSL_VERIFYHOST => false,
     CURLOPT_HTTPHEADER     => $headers,
-    CURLOPT_ENCODING       => '', // Aceptar gzip/deflate/brotli
-    CURLOPT_COOKIEFILE     => '', // Manejar cookies
+    CURLOPT_ENCODING       => '', // Aceptar gzip/deflate/br
+    CURLOPT_COOKIEFILE     => $cookieFile,
+    CURLOPT_COOKIEJAR      => $cookieFile,
+    CURLOPT_USERAGENT      => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
 ]);
 
 $response = curl_exec($ch);
@@ -59,6 +66,9 @@ $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
 $contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
 $responseSize = strlen($response);
 curl_close($ch);
+
+// Limpiar archivo de cookies
+@unlink($cookieFile);
 
 $directUrl = "";
 $debugInfo = [];
@@ -93,10 +103,23 @@ if (!$response || $httpCode >= 400) {
         $directUrl = $matches[1];
         $debugInfo[] = "🎯 Método 4 (cualquier m3u8): ÉXITO";
     }
-    // MÉTODO 5: Si la URL final ES el m3u8
+    // MÉTODO 5: Buscar en Base64
+    else if (preg_match_all('/atob\([\'"]([A-Za-z0-9+\/=]+)[\'"]\)/i', $response, $b64_matches)) {
+        foreach ($b64_matches[1] as $encoded) {
+            $decoded = base64_decode($encoded);
+            if (strpos($decoded, '.m3u8') !== false) {
+                if (preg_match('/(https?:\/\/[^\s"\'<>]+\.m3u8(?:\?[^\s"\'<>]*)?)/i', $decoded, $clean)) {
+                    $directUrl = $clean[1];
+                    $debugInfo[] = "🎯 Método 5 (Base64): ÉXITO";
+                    break;
+                }
+            }
+        }
+    }
+    // MÉTODO 6: Si la URL final ES el m3u8
     else if (strpos($finalUrl, '.m3u8') !== false) {
         $directUrl = $finalUrl;
-        $debugInfo[] = "🎯 Método 5 (URL final): ÉXITO";
+        $debugInfo[] = "🎯 Método 6 (URL final): ÉXITO";
     }
     else {
         $debugInfo[] = "❌ Ningún método funcionó";
@@ -133,7 +156,7 @@ if ($debugMode) {
         'content_type' => $contentType,
         'response_size' => $responseSize,
         'methods_tried' => $debugInfo,
-        'response_preview' => substr($response, 0, 3000) // Primeros 3000 caracteres
+        'response_preview' => substr($response, 0, 3000)
     ];
     
     // Buscar si hay algún "m3u8" en la respuesta
